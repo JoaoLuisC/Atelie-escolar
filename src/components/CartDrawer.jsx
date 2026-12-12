@@ -156,7 +156,7 @@ export function CartDrawer({ isOpen, onClose, onCheckout }) {
             type="button"
             onClick={onClose}
             aria-label="Fechar"
-            className="rounded-lg border border-slate-200 bg-white p-2 text-slate-600 transition hover:bg-slate-50"
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-50"
           >
             <i className="bi bi-x-lg" aria-hidden="true" />
           </button>
@@ -175,7 +175,7 @@ export function CartDrawer({ isOpen, onClose, onCheckout }) {
               <Link
                 to={ROUTES.produtos}
                 onClick={onClose}
-                className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-brand-700"
+                className="inline-flex min-h-[44px] items-center rounded-lg bg-brand-600 px-5 py-2 text-sm font-semibold text-white transition hover:bg-brand-700"
               >
                 Ver catálogo
               </Link>
@@ -212,9 +212,9 @@ export function CartDrawer({ isOpen, onClose, onCheckout }) {
                     type="button"
                     onClick={() => removeFromCart(item.id)}
                     aria-label={`Remover ${item.name}`}
-                    className="self-start rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-semibold text-slate-600 transition hover:bg-rose-50 hover:text-rose-700"
+                    className="inline-flex h-11 w-11 shrink-0 items-center justify-center self-center rounded-lg border border-slate-200 bg-white text-base text-slate-500 transition hover:bg-rose-50 hover:text-rose-700"
                   >
-                    Remover
+                    <i className="bi bi-trash" aria-hidden="true" />
                   </button>
                 </li>
               ))}
@@ -236,14 +236,14 @@ export function CartDrawer({ isOpen, onClose, onCheckout }) {
             <button
               type="button"
               onClick={handleCheckout}
-              className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-br from-brand-600 to-brand-800 px-5 py-3 text-base font-semibold text-white shadow-brand transition hover:scale-[1.01]"
+              className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-br from-brand-600 to-brand-800 px-5 py-3 text-base font-semibold text-white shadow-brand transition hover:scale-[1.01]"
             >
               Finalizar compra <i className="bi bi-arrow-right" aria-hidden="true" />
             </button>
             <button
               type="button"
               onClick={clearCart}
-              className="mt-2 inline-flex w-full items-center justify-center rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-600 transition hover:bg-slate-100"
+              className="mt-2 inline-flex min-h-[44px] w-full items-center justify-center rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-600 transition hover:bg-slate-100"
             >
               Esvaziar carrinho
             </button>
@@ -291,7 +291,7 @@ export function CartPriceNotice({ notice, onDismiss, className = '' }) {
         <button
           type="button"
           onClick={onDismiss}
-          className="mt-1.5 rounded-md border border-amber-300 bg-white px-2 py-1 text-xs font-semibold text-amber-800 transition hover:bg-amber-100"
+          className="mt-1.5 inline-flex min-h-[40px] items-center rounded-md border border-amber-300 bg-white px-3 py-1 text-xs font-semibold text-amber-800 transition hover:bg-amber-100"
         >
           Entendi
         </button>

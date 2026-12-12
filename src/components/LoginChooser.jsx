@@ -35,7 +35,7 @@ export function LoginChooser({ active }) {
   return (
     <nav
       aria-label="Tipo de acesso"
-      className="mb-6 grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1"
+      className="mb-4 grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 sm:mb-6"
     >
       {OPTIONS.map((option) => {
         const selected = option.id === active;
@@ -44,11 +44,14 @@ export function LoginChooser({ active }) {
             key={option.id}
             to={option.to}
             aria-current={selected ? 'page' : undefined}
-            className={`flex min-h-11 items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold transition ${
+            className={`flex min-h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-1.5 py-2 text-[13px] font-semibold transition sm:gap-2 sm:px-3 sm:text-sm ${
               selected ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <i className={selected ? option.iconOn : option.icon} aria-hidden="true" />
+            <i
+              className={`max-[359px]:hidden ${selected ? option.iconOn : option.icon}`}
+              aria-hidden="true"
+            />
             {option.label}
           </Link>
         );

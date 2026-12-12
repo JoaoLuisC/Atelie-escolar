@@ -14,7 +14,8 @@ const VARIANTS = {
 };
 
 const SIZES = {
-  sm: 'px-2.5 py-1.5 text-xs',
+  // No celular o botão pequeno ganha altura de toque (40 px); com mouse segue compacto.
+  sm: 'px-2.5 py-1.5 text-xs max-sm:min-h-[40px] max-sm:min-w-[40px] max-sm:px-3 max-sm:text-sm',
   md: 'px-3.5 py-2 text-sm',
   lg: 'px-4 py-2.5 text-sm',
 };

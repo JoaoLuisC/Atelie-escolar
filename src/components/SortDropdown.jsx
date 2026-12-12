@@ -1,14 +1,14 @@
 import PropTypes from 'prop-types';
 
-export function SortDropdown({ value, onChange }) {
+export function SortDropdown({ value, onChange, className = '' }) {
   return (
-    <label className="inline-flex items-center gap-2">
+    <label className={`inline-flex items-center gap-2 ${className}`}>
       <span className="sr-only">Ordenar produtos</span>
       <select
         value={value}
         onChange={onChange}
         aria-label="Ordenar produtos"
-        className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm shadow-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-100"
+        className="min-h-[44px] rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm shadow-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-100"
       >
         <option value="sold-desc">Mais vendidos</option>
         <option value="newest">Mais recentes</option>
@@ -21,6 +21,7 @@ export function SortDropdown({ value, onChange }) {
 }
 
 SortDropdown.propTypes = {
+  className: PropTypes.string,
   onChange: PropTypes.func.isRequired,
   value: PropTypes.string.isRequired,
 };

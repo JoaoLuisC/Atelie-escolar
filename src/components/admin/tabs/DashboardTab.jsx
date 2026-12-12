@@ -705,8 +705,9 @@ export function DashboardTab({
           />
         ) : (
           // overflow-x-auto: no celular o "Detalhes" ficava fora da tela (ADM-02).
+          // table-stack: abaixo de 640 px cada pedido vira um cartão (styles.css).
           <div className="overflow-x-auto rounded-xl border border-slate-200">
-            <table className="min-w-full divide-y divide-slate-200">
+            <table className="table-stack min-w-full divide-y divide-slate-200">
               <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                 <tr>
                   <th className="px-3 py-2 text-left">Pedido</th>
@@ -718,7 +719,7 @@ export function DashboardTab({
               <tbody className="divide-y divide-slate-100 text-sm">
                 {recentOrders.map((order) => (
                   <tr key={order.id} className="hover:bg-slate-50/60">
-                    <td className="px-3 py-3">
+                    <td className="px-3 py-3 max-sm:order-1">
                       <div className="font-semibold text-slate-800">
                         {order.orderId || order.id}
                       </div>
@@ -726,16 +727,16 @@ export function DashboardTab({
                         {order.customerEmail || order.customerName || 'Cliente não identificado'}
                       </div>
                     </td>
-                    <td className="px-3 py-3">
+                    <td className="px-3 py-3 max-sm:order-3">
                       <StatusChip status={order.paymentStatus} />
                       <div className="mt-1 text-xs text-slate-500">
                         {formatDateTime(order.createdAt)}
                       </div>
                     </td>
-                    <td className="px-3 py-3 text-right font-semibold text-slate-900">
+                    <td className="px-3 py-3 text-right font-semibold text-slate-900 max-sm:order-2">
                       {formatPrice(order.totalAmount || 0)}
                     </td>
-                    <td className="px-3 py-3 text-right">
+                    <td className="px-3 py-3 text-right max-sm:order-4">
                       <Button
                         variant="secondary"
                         size="sm"

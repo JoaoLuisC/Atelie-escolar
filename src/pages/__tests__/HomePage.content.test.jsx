@@ -133,6 +133,30 @@ describe('HomePage · banner com foto, degradê e enfeites', () => {
     expect(section.style.background).toContain('rgb(51, 51, 51)');
   });
 
+  it('sem nada configurado, os enfeites são os desenhos de material escolar — sem estrela', async () => {
+    fetchHomeContent.mockResolvedValue({});
+    renderHome();
+
+    const h1 = await screen.findByRole('heading', { level: 1 });
+    const hero = h1.closest('section');
+    // A coruja virou um enfeite pequeno entre os outros (que são SVG).
+    expect(hero.querySelectorAll('img[src="/enfeites/coruja.webp"]')).toHaveLength(1);
+    expect(hero.querySelectorAll('svg').length).toBeGreaterThanOrEqual(6);
+    expect(hero).not.toHaveTextContent('⭐');
+  });
+
+  it('emojis digitados no painel entram no lugar dos desenhos', async () => {
+    fetchHomeContent.mockResolvedValue({ hero: { icons: '🍎, 🎒' } });
+    renderHome();
+
+    const h1 = await screen.findByRole('heading', { level: 1 });
+    const hero = h1.closest('section');
+    expect(hero).toHaveTextContent('🍎');
+    expect(hero).toHaveTextContent('🎒');
+    expect(hero.querySelector('svg')).toBeNull();
+    expect(hero.querySelector('img')).toBeNull();
+  });
+
   it('imagens flutuantes substituem os emojis', async () => {
     fetchHomeContent.mockResolvedValue({
       hero: { floatingImages: ['https://x.supabase.co/estrela.png'] },

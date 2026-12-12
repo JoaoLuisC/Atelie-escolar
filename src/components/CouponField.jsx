@@ -60,7 +60,7 @@ export function CouponField({ cart, applied, onApply, onClear, disabled = false 
               onClear?.();
             }}
             disabled={disabled}
-            className="rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-100 disabled:opacity-60"
+            className="inline-flex min-h-[40px] shrink-0 items-center rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-100 disabled:opacity-60"
           >
             Remover
           </button>
@@ -119,7 +119,7 @@ export function CouponField({ cart, applied, onApply, onClear, disabled = false 
         aria-controls="coupon-field-panel"
         onClick={() => setExpanded((value) => !value)}
         disabled={disabled}
-        className="flex w-full items-center justify-between gap-2 px-4 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
+        className="flex min-h-[48px] w-full items-center justify-between gap-2 px-4 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
       >
         <span className="flex items-center gap-2">
           <i className="bi bi-ticket-perforated" aria-hidden="true" />
@@ -135,6 +135,11 @@ export function CouponField({ cart, applied, onApply, onClear, disabled = false 
           <div className="flex flex-wrap gap-2">
             <input
               type="text"
+              autoCapitalize="characters"
+              autoCorrect="off"
+              autoComplete="off"
+              spellCheck={false}
+              enterKeyHint="done"
               aria-label="Código do cupom"
               placeholder="DIGITE O CÓDIGO"
               maxLength={MAX_CODE_LENGTH}
@@ -144,13 +149,13 @@ export function CouponField({ cart, applied, onApply, onClear, disabled = false 
                 if (event.key === 'Enter') applyCode(event);
               }}
               disabled={disabled || status.type === 'loading'}
-              className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm uppercase tracking-wide focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-100"
+              className="min-h-[44px] min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm uppercase tracking-wide focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-100"
             />
             <button
               type="button"
               onClick={applyCode}
               disabled={disabled || status.type === 'loading' || !code.trim() || cartIsEmpty}
-              className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-brand-700 disabled:bg-brand-300"
+              className="min-h-[44px] rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-brand-700 disabled:bg-brand-300"
             >
               {status.type === 'loading' ? 'Validando…' : 'Aplicar'}
             </button>

@@ -101,18 +101,18 @@ export function ConsentBanner() {
               .
             </p>
           </div>
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             <button
               type="button"
               onClick={() => decide(CONSENT_DENIED)}
-              className="min-h-[44px] rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+              className="min-h-[44px] flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 sm:flex-none"
             >
               Apenas essenciais
             </button>
             <button
               type="button"
               onClick={() => decide(CONSENT_GRANTED)}
-              className="min-h-[44px] rounded-lg bg-brand-600 px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-brand-700"
+              className="min-h-[44px] flex-1 rounded-lg bg-brand-600 px-3 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-700 sm:flex-none"
             >
               Aceitar todos
             </button>

@@ -94,7 +94,7 @@ export function ProductSidebar({
         role={isOpen ? 'dialog' : undefined}
         aria-modal={isOpen ? 'true' : undefined}
         aria-label="Filtros"
-        className={`fixed inset-y-0 left-0 z-40 w-72 overflow-y-auto border-r border-slate-200 bg-white shadow-xl transition-[transform,visibility] lg:visible lg:static lg:z-0 lg:w-auto lg:translate-x-0 lg:rounded-2xl lg:border lg:shadow-sm ${
+        className={`fixed inset-y-0 left-0 z-40 w-[85vw] max-w-xs overflow-y-auto overscroll-contain border-r border-slate-200 bg-white shadow-xl transition-[transform,visibility] lg:visible lg:static lg:z-0 lg:w-auto lg:translate-x-0 lg:rounded-2xl lg:border lg:shadow-sm ${
           isOpen ? 'translate-x-0' : 'max-lg:invisible -translate-x-full'
         }`}
       >
@@ -105,7 +105,7 @@ export function ProductSidebar({
             type="button"
             onClick={onClose}
             aria-label="Fechar"
-            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+            className="-mr-2 inline-flex h-11 w-11 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"
           >
             <i className="bi bi-x-lg" aria-hidden="true" />
           </button>
@@ -121,7 +121,7 @@ export function ProductSidebar({
               <button
                 type="button"
                 onClick={() => onSelectCategory('all')}
-                className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm transition ${
+                className={`flex min-h-[44px] w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm transition lg:min-h-0 ${
                   activeCategory === 'all'
                     ? 'bg-brand-50 font-semibold text-brand-700'
                     : 'text-slate-700 hover:bg-slate-50'
@@ -138,7 +138,7 @@ export function ProductSidebar({
                 <button
                   type="button"
                   onClick={() => onSelectCategory(category)}
-                  className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm transition ${
+                  className={`flex min-h-[44px] w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm transition lg:min-h-0 ${
                     activeCategory === category
                       ? 'bg-brand-50 font-semibold text-brand-700'
                       : 'text-slate-700 hover:bg-slate-50'
@@ -162,14 +162,14 @@ export function ProductSidebar({
           <ul className="flex flex-col gap-1.5">
             {PRICE_RANGES.map((range) => (
               <li key={range.value}>
-                <label className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm text-slate-700 hover:bg-slate-50">
+                <label className="flex min-h-[44px] cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm text-slate-700 hover:bg-slate-50 lg:min-h-0">
                   <input
                     type="radio"
                     name="price"
                     value={range.value}
                     checked={activePriceRange === range.value}
                     onChange={(event) => onSelectPriceRange(event.target.value)}
-                    className="h-4 w-4 text-brand-600 focus:ring-brand-500"
+                    className="h-5 w-5 accent-brand-600 focus:ring-brand-500 lg:h-4 lg:w-4"
                   />
                   {range.label}
                 </label>

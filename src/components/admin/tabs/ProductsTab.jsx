@@ -87,7 +87,9 @@ export function ProductsTab({ products, categories, onCreate, onEdit, onToggleAc
         // overflow-x-auto: no celular a coluna Ações ficava cortada sem
         // rolagem, e não dava para editar/pausar/excluir (ADM-25).
         <div className="overflow-x-auto rounded-xl border border-slate-200">
-          <table className="min-w-full divide-y divide-slate-200">
+          {/* table-stack: abaixo de 640 px cada produto vira um cartão, com
+              Editar/Pausar/Excluir à vista (styles.css). */}
+          <table className="table-stack min-w-full divide-y divide-slate-200">
             <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
               <tr>
                 <th className="px-3 py-2 text-left">Produto</th>
@@ -100,19 +102,21 @@ export function ProductsTab({ products, categories, onCreate, onEdit, onToggleAc
             <tbody className="divide-y divide-slate-100 text-sm">
               {filtered.map((product) => (
                 <tr key={product.id} className="hover:bg-slate-50/60">
-                  <td className="px-3 py-3">
+                  <td className="px-3 py-3 max-sm:order-1">
                     <div className="font-semibold text-slate-800">{product.name}</div>
                     {product.featured ? (
-                      <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700 ring-1 ring-amber-200">
+                      <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700 ring-1 ring-amber-200">
                         <i className="bi bi-star-fill" /> Destaque
                       </span>
                     ) : null}
                   </td>
-                  <td className="px-3 py-3 text-slate-600">{categoryLabel(product.category)}</td>
-                  <td className="px-3 py-3 text-right font-semibold text-slate-900">
+                  <td className="px-3 py-3 text-slate-600 max-sm:order-3 max-sm:text-xs">
+                    {categoryLabel(product.category)}
+                  </td>
+                  <td className="px-3 py-3 text-right font-semibold text-slate-900 max-sm:order-2">
                     {formatPrice(product.price)}
                   </td>
-                  <td className="px-3 py-3">
+                  <td className="px-3 py-3 max-sm:order-4 max-sm:text-right">
                     <span
                       className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold ring-1 ${
                         product.active === false
@@ -123,8 +127,8 @@ export function ProductsTab({ products, categories, onCreate, onEdit, onToggleAc
                       {product.active === false ? 'Inativo' : 'Ativo'}
                     </span>
                   </td>
-                  <td className="px-3 py-3">
-                    <div className="flex justify-end gap-1">
+                  <td className="px-3 py-3 max-sm:order-5 max-sm:col-span-2">
+                    <div className="flex justify-end gap-1 max-sm:justify-start max-sm:gap-2">
                       <Button
                         variant="secondary"
                         size="sm"

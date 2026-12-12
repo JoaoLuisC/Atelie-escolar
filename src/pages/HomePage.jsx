@@ -17,6 +17,7 @@ import {
 } from '../constants/home-content';
 import { EditableText } from '../components/EditableText';
 import { useEditContext } from '../components/edit-context';
+import { SCHOOL_DOODLES } from '../components/SchoolDoodles';
 
 // LOJA-13: o JSON-LD apontava para `profamarciarcardoso.com.br`, domínio que
 // não resolve DNS. A origem agora é a do próprio site no ar (a mesma que o
@@ -63,16 +64,72 @@ function readOrigin() {
 const HERO_BUTTON_ALIGN = { center: 'justify-center', right: 'justify-end' };
 const HERO_BLOCK_ALIGN = { center: 'mx-auto', right: 'ml-auto' };
 
-const SCHOOL_ICONS = [
-  { emoji: '✏️', position: 'left-[4%] top-[18%]' },
-  { emoji: '📚', position: 'right-[8%] top-[12%]' },
-  { emoji: '🎨', position: 'left-[12%] bottom-[16%]' },
-  { emoji: '⭐', position: 'right-[14%] bottom-[12%]' },
-  { emoji: '📐', position: 'left-[40%] top-[8%]' },
-  { emoji: '🖍️', position: 'right-[42%] top-[6%]' },
-  { emoji: '📏', position: 'left-[24%] top-[36%]' },
-  { emoji: '🌈', position: 'right-[22%] bottom-[28%]' },
+// Enfeites ESPALHADOS pelo banner: valem quando há imagem ao lado do texto ou
+// o texto está centralizado/à direita (não sobra uma área livre fixa).
+const SCATTERED_POSITIONS = [
+  'left-[4%] top-[18%]',
+  'right-[8%] top-[12%]',
+  'left-[12%] bottom-[16%]',
+  'right-[14%] bottom-[12%]',
+  'left-[40%] top-[8%]',
+  'right-[42%] top-[6%]',
+  'left-[24%] top-[36%]',
+  'right-[22%] bottom-[28%]',
 ];
+
+// Enfeites AGRUPADOS (banner sem imagem, texto à esquerda): no computador, um
+// bloco ao lado do título; no celular e no tablet, uma fileira ao lado do
+// botão. Quantos cabem em cada tela, pela ordem de prioridade da lista:
+// 2 nos celulares mais estreitos, 3 no celular, 5 no tablet, todos no
+// computador (lá o bloco corta o que passar de duas linhas).
+const GROUPED_VISIBILITY = ['', '', 'max-[339px]:hidden', 'hidden sm:block', 'hidden sm:block'];
+const GROUPED_TILT = ['-rotate-6', 'rotate-3', 'rotate-6', '-rotate-3'];
+const GROUPED_SIZE = { small: 40, medium: 50, large: 60 };
+// No celular a fileira fica na altura do botão: o respiro de baixo do banner
+// (o mesmo de `bannerPadding`) mais a folga para centralizar no botão.
+const GROUPED_BOTTOM = {
+  small: 'bottom-[26px] sm:bottom-5',
+  medium: 'bottom-[34px] sm:bottom-7',
+  large: 'bottom-[54px] sm:bottom-12',
+};
+
+/** O desenho de um enfeite: imagem (enviada ou a coruja), emoji ou SVG. */
+function Decoration({ item, className, style }) {
+  if (item.src) {
+    return (
+      <img
+        src={item.src}
+        alt=""
+        decoding="async"
+        className={`object-contain ${className}`}
+        style={style}
+      />
+    );
+  }
+  if (item.emoji) {
+    return (
+      <span className={`flex items-center justify-center leading-none ${className}`} style={style}>
+        {item.emoji}
+      </span>
+    );
+  }
+  const Doodle = item.Doodle;
+  return (
+    <span className={`block ${className}`} style={style}>
+      <Doodle className="h-full w-full" />
+    </span>
+  );
+}
+
+Decoration.propTypes = {
+  item: PropTypes.shape({
+    src: PropTypes.string,
+    emoji: PropTypes.string,
+    Doodle: PropTypes.elementType,
+  }).isRequired,
+  className: PropTypes.string,
+  style: PropTypes.object,
+};
 
 // Ícone e cor de cada passo do "Como funciona" saem da POSIÇÃO: a admin edita
 // título e texto, o visual continua consistente.
@@ -235,19 +292,35 @@ function HeroBlock({ hero, prefersReducedMotion }) {
   const banner = hero?.banner || {};
   const hasBanner = Boolean(banner.desktop);
   const textOverBanner = hasBanner && banner.textOverlay !== false;
+  // Banner baixo de propósito: os produtos têm de aparecer logo, sem rolar.
   const bannerPadding = {
-    small: 'py-6 lg:py-8',
-    medium: 'py-10 lg:py-14',
-    large: 'py-16 lg:py-24',
+    small: 'py-5 lg:py-6',
+    medium: 'py-7 lg:py-10',
+    large: 'py-12 lg:py-20',
   };
   const imageAnimation = { fade: 'hero-image-fade', slide: 'hero-image-slide' };
   const selectedIcons = String(hero?.icons || '')
     .split(',')
     .map((icon) => icon.trim())
     .filter(Boolean)
-    .slice(0, SCHOOL_ICONS.length);
+    .slice(0, SCATTERED_POSITIONS.length);
   const iconSize = { small: 'text-xl', medium: 'text-3xl', large: 'text-5xl' };
   const imageSize = { small: 40, medium: 64, large: 96 };
+  // O que enfeita o banner, nesta ordem de preferência: as imagens enviadas no
+  // painel, os emojis digitados lá ou os desenhos padrão (material escolar).
+  let decorations = SCHOOL_DOODLES;
+  if (floatingImages.length) decorations = floatingImages.map((src) => ({ src }));
+  else if (selectedIcons.length) decorations = selectedIcons.map((emoji) => ({ emoji }));
+  const showDecorations = hero?.showIcons !== false;
+  const grouped = !hasImage && (hero?.textAlign || 'left') === 'left';
+  const groupedSize = GROUPED_SIZE[hero?.iconSize] || GROUPED_SIZE.medium;
+  const floatMotion = (index) =>
+    prefersReducedMotion
+      ? undefined
+      : {
+          animation: `float ${5 + index * 0.5}s ease-in-out infinite`,
+          animationDelay: `${index * 0.3}s`,
+        };
 
   // Texto do banner (título, frase, botão): por cima da foto ou no bloco de sempre.
   const textBlock = hero ? (
@@ -281,7 +354,7 @@ function HeroBlock({ hero, prefersReducedMotion }) {
         <div className={`mt-5 flex flex-wrap gap-3 ${HERO_BUTTON_ALIGN[hero.textAlign] || ''}`}>
           <SmartLink
             to={hero.ctaLink || ROUTES.produtos}
-            className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-br from-brand-600 to-brand-800 px-5 py-2.5 text-sm font-semibold text-white shadow-brand transition hover:scale-105"
+            className="inline-flex min-h-[48px] items-center gap-2 rounded-xl bg-gradient-to-br from-brand-600 to-brand-800 px-6 py-2.5 text-base font-semibold text-white shadow-brand transition hover:scale-105 sm:min-h-[44px] sm:px-5 sm:text-sm"
           >
             <EditableText path="hero.ctaLabel" value={hero.ctaLabel}>
               {hero.ctaLabel}
@@ -358,50 +431,67 @@ function HeroBlock({ hero, prefersReducedMotion }) {
         </>
       )}
 
-      {hero?.showIcons !== false && (
+      {showDecorations && !grouped ? (
         <div aria-hidden="true" className="pointer-events-none absolute inset-0 hidden sm:block">
-          {SCHOOL_ICONS.slice(
-            0,
-            floatingImages.length || selectedIcons.length || SCHOOL_ICONS.length,
-          ).map((icon, i) => {
-            const motion = prefersReducedMotion
-              ? undefined
-              : {
-                  animation: `float ${5 + i * 0.5}s ease-in-out infinite`,
-                  animationDelay: `${i * 0.3}s`,
-                };
-            // Imagens enviadas no painel no lugar dos emojis (PNG transparente).
-            if (floatingImages.length) {
-              const px = imageSize[hero?.iconSize] || imageSize.medium;
-              return (
-                <img
-                  key={i}
-                  src={floatingImages[i % floatingImages.length]}
-                  alt=""
-                  className={`absolute opacity-80 ${icon.position}`}
-                  style={{ ...motion, width: px, height: px, objectFit: 'contain' }}
-                />
-              );
-            }
+          {decorations.slice(0, SCATTERED_POSITIONS.length).map((item, i) => {
+            const px = imageSize[hero?.iconSize] || imageSize.medium;
             return (
-              <span
+              <Decoration
                 key={i}
-                className={`absolute ${iconSize[hero?.iconSize] || iconSize.medium} opacity-60 ${icon.position}`}
-                style={motion}
-              >
-                {selectedIcons[i] || icon.emoji}
-              </span>
+                item={item}
+                className={`absolute ${SCATTERED_POSITIONS[i]} ${
+                  item.emoji
+                    ? `${iconSize[hero?.iconSize] || iconSize.medium} opacity-60`
+                    : 'opacity-80'
+                }`}
+                style={item.emoji ? floatMotion(i) : { ...floatMotion(i), width: px, height: px }}
+              />
             );
           })}
         </div>
-      )}
+      ) : null}
 
       <div
         className={`relative mx-auto max-w-6xl px-4 lg:px-6 ${bannerPadding[hero?.bannerSize] || bannerPadding.medium} ${
-          hasImage ? 'grid items-center gap-8 md:grid-cols-2' : ''
+          hasImage ? 'grid items-center gap-5 md:grid-cols-2 md:gap-8' : ''
+        } ${
+          grouped
+            ? 'lg:grid lg:grid-cols-[minmax(0,48rem)_minmax(0,1fr)] lg:items-center lg:gap-6'
+            : ''
         }`}
       >
         {textBlock}
+
+        {grouped && showDecorations ? (
+          // Sem botão não há linha livre ao lado dele: no celular e no tablet a
+          // fileira some, para não cair em cima do título.
+          <div
+            aria-hidden="true"
+            className={`pointer-events-none absolute right-4 items-center gap-2 sm:gap-3 lg:static lg:flex lg:flex-wrap lg:content-start lg:justify-end lg:gap-x-4 lg:gap-y-6 lg:overflow-hidden lg:px-1 lg:pt-4 ${
+              hero && !hero.ctaLabel ? 'hidden' : 'flex'
+            } ${GROUPED_BOTTOM[hero?.bannerSize] || GROUPED_BOTTOM.medium}`}
+            // Duas linhas de enfeites e nada mais: respiro de cima (16) + duas
+            // linhas + o vão entre elas (24) + a folga do balanço (6). A
+            // terceira linha começa abaixo disso e fica cortada por inteiro.
+            style={{ '--enfeite': `${groupedSize}px`, maxHeight: groupedSize * 2 + 46 }}
+          >
+            {decorations.map((item, i) => (
+              <span
+                key={i}
+                className={`h-9 w-9 shrink-0 sm:h-11 sm:w-11 lg:h-[var(--enfeite)] lg:w-[var(--enfeite)] ${
+                  i < GROUPED_VISIBILITY.length ? GROUPED_VISIBILITY[i] : 'hidden lg:block'
+                } ${i % 2 ? 'lg:translate-y-1' : 'lg:-translate-y-1'}`}
+              >
+                <span className="block h-full w-full" style={floatMotion(i)}>
+                  <Decoration
+                    item={item}
+                    className={`h-full w-full text-[28px] sm:text-[34px] lg:text-[length:calc(var(--enfeite)*0.8)] ${GROUPED_TILT[i % GROUPED_TILT.length]}`}
+                  />
+                </span>
+              </span>
+            ))}
+          </div>
+        ) : null}
 
         {hasImage ? (
           <div
@@ -411,7 +501,7 @@ function HeroBlock({ hero, prefersReducedMotion }) {
               src={hero.imageUrl}
               alt={hero.imageAlt || stripHighlights(hero.title)}
               decoding="async"
-              className={`max-h-[432px] w-full rounded-2xl object-contain ${!prefersReducedMotion ? imageAnimation[hero.imageAnimation] || '' : ''}`}
+              className={`max-h-[260px] w-full rounded-2xl object-contain sm:max-h-[432px] ${!prefersReducedMotion ? imageAnimation[hero.imageAnimation] || '' : ''}`}
             />
           </div>
         ) : null}
@@ -523,7 +613,7 @@ function ProductCard({ product }) {
   return (
     <Link
       to={`/produtos/${product.slug || product.id}`}
-      className="group flex w-[238px] shrink-0 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-brand-soft transition duration-300 hover:-translate-y-1 hover:shadow-brand"
+      className="group flex w-[42vw] max-w-[238px] shrink-0 snap-start flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-brand-soft transition duration-300 hover:shadow-brand sm:w-[238px] sm:hover:-translate-y-1"
     >
       {/* Imagem INTEIRA (object-contain): a foto que a professora sobe não é
           cortada para caber no quadro. */}
@@ -663,8 +753,8 @@ export function HomePage({ previewContent = null, embedded = false }) {
   function renderCatalog() {
     const catalog = effective.catalog;
     return (
-      <section key="catalog" className="mx-auto max-w-6xl px-4 py-16 lg:px-6">
-        <div className="mb-8 flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-end">
+      <section key="catalog" className="mx-auto max-w-6xl px-4 py-10 sm:py-16 lg:px-6">
+        <div className="mb-6 flex flex-col items-start justify-between gap-3 sm:mb-8 sm:flex-row sm:items-end">
           <div>
             {catalog.eyebrow || editing ? (
               <EditableText
@@ -677,7 +767,7 @@ export function HomePage({ previewContent = null, embedded = false }) {
               </EditableText>
             ) : null}
             {catalog.title || editing ? (
-              <h2 className="max-w-xl font-display text-3xl font-bold text-slate-900 sm:text-4xl">
+              <h2 className="max-w-xl font-display text-2xl font-bold text-slate-900 sm:text-4xl">
                 <EditableText path="catalog.title" value={catalog.title}>
                   <HighlightedText value={catalog.title} single />
                 </EditableText>
@@ -687,7 +777,7 @@ export function HomePage({ previewContent = null, embedded = false }) {
           {catalog.ctaLabel ? (
             <Link
               to={ROUTES.produtos}
-              className="inline-flex items-center gap-2 rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-700"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-700"
             >
               <EditableText path="catalog.ctaLabel" value={catalog.ctaLabel}>
                 {catalog.ctaLabel}
@@ -723,14 +813,16 @@ export function HomePage({ previewContent = null, embedded = false }) {
         ) : null}
 
         {hasHomeSections ? (
-          <div className="space-y-10">
+          <div className="space-y-8 sm:space-y-10">
             {visibleSections.map((section) => (
               <div key={section.key}>
-                <div className="mb-4 flex items-center justify-between gap-2">
-                  <h3 className="font-display text-xl font-bold text-slate-800">{section.title}</h3>
+                <div className="mb-2 flex items-center justify-between gap-2 sm:mb-4">
+                  <h3 className="font-display text-lg font-bold text-slate-800 sm:text-xl">
+                    {section.title}
+                  </h3>
                   <Link
                     to={section.link || '/produtos'}
-                    className="text-sm font-semibold text-brand-700 transition hover:underline"
+                    className="-mr-2 inline-flex min-h-[44px] shrink-0 items-center px-2 text-sm font-semibold text-brand-700 transition hover:underline"
                   >
                     Mais produtos →
                   </Link>
@@ -750,7 +842,7 @@ export function HomePage({ previewContent = null, embedded = false }) {
                     ref={(element) => {
                       laneRefs.current[section.key] = element;
                     }}
-                    className="flex gap-4 overflow-x-auto scroll-smooth pb-2 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
+                    className="no-scrollbar -mx-4 flex snap-x snap-proximity scroll-px-4 gap-3 overflow-x-auto scroll-smooth px-4 pb-2 sm:mx-0 sm:scroll-px-0 sm:gap-4 sm:px-0"
                   >
                     {(section.products || []).map((product) => (
                       <ProductCard key={product.id} product={product} />
@@ -780,9 +872,13 @@ export function HomePage({ previewContent = null, embedded = false }) {
     return (
       // scroll-mt: a âncora /#como-funciona não pode parar embaixo do
       // cabeçalho fixo (LOJA-09).
-      <section key="howItWorks" id="como-funciona" className="scroll-mt-20 bg-slate-50 py-16">
+      <section
+        key="howItWorks"
+        id="como-funciona"
+        className="scroll-mt-20 bg-slate-50 py-10 sm:scroll-mt-28 sm:py-16"
+      >
         <div className="mx-auto max-w-6xl px-4 lg:px-6">
-          <div className="mb-10 text-center">
+          <div className="mb-6 text-center sm:mb-10">
             {how.eyebrow || editing ? (
               <EditableText
                 path="howItWorks.eyebrow"
@@ -794,7 +890,7 @@ export function HomePage({ previewContent = null, embedded = false }) {
               </EditableText>
             ) : null}
             {how.title || editing ? (
-              <h2 className="mx-auto max-w-2xl font-display text-3xl font-bold text-slate-900 sm:text-4xl">
+              <h2 className="mx-auto max-w-2xl font-display text-2xl font-bold text-slate-900 sm:text-4xl">
                 <EditableText path="howItWorks.title" value={how.title}>
                   <HighlightedText value={how.title} single />
                 </EditableText>
@@ -813,22 +909,22 @@ export function HomePage({ previewContent = null, embedded = false }) {
           </div>
 
           {steps.length ? (
-            <ol className="grid gap-6 md:grid-cols-2 lg:grid-cols-4">
+            <ol className="grid grid-cols-2 gap-3 sm:gap-6 lg:grid-cols-4">
               {steps.map((step, index) => {
                 const style = STEP_STYLES[index % STEP_STYLES.length];
                 return (
                   <li
                     key={index}
-                    className="relative rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:-translate-y-1 hover:shadow-md"
+                    className="relative rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm transition hover:shadow-md sm:p-5 sm:hover:-translate-y-1"
                   >
                     <span
                       aria-hidden="true"
-                      className="pointer-events-none absolute right-3 top-2 font-display text-5xl font-extrabold text-slate-100"
+                      className="pointer-events-none absolute right-3 top-2 font-display text-4xl font-extrabold text-slate-100 sm:text-5xl"
                     >
                       {String(index + 1).padStart(2, '0')}
                     </span>
                     <div
-                      className={`relative inline-flex h-12 w-12 items-center justify-center rounded-xl bg-gradient-to-br text-xl text-white shadow-brand ${style.accent}`}
+                      className={`relative inline-flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br text-lg text-white shadow-brand sm:h-12 sm:w-12 sm:text-xl ${style.accent}`}
                     >
                       <i className={`bi bi-${style.icon}`} />
                     </div>
@@ -837,7 +933,7 @@ export function HomePage({ previewContent = null, embedded = false }) {
                       path={`howItWorks.steps.${index}.title`}
                       value={step.title}
                       as="h3"
-                      className="relative mt-3 font-heading text-lg font-bold text-slate-900"
+                      className="relative mt-3 font-heading text-base font-bold text-slate-900 sm:text-lg"
                     >
                       {step.title}
                     </EditableText>
@@ -845,7 +941,7 @@ export function HomePage({ previewContent = null, embedded = false }) {
                       path={`howItWorks.steps.${index}.text`}
                       value={step.text}
                       as="p"
-                      className="relative mt-1 text-sm text-slate-600"
+                      className="relative mt-1 text-[13px] leading-snug text-slate-600 sm:text-sm sm:leading-normal"
                     >
                       {step.text}
                     </EditableText>
@@ -856,7 +952,7 @@ export function HomePage({ previewContent = null, embedded = false }) {
           ) : null}
 
           {how.infoTitle || how.infoText ? (
-            <div className="mx-auto mt-10 max-w-2xl rounded-2xl border border-brand-200 bg-brand-50/60 p-4">
+            <div className="mx-auto mt-6 max-w-2xl rounded-2xl border border-brand-200 bg-brand-50/60 p-4 sm:mt-10">
               <div className="flex items-start gap-3">
                 <i className="bi bi-info-circle-fill text-2xl text-brand-600" />
                 <div>
@@ -896,7 +992,7 @@ export function HomePage({ previewContent = null, embedded = false }) {
     }));
     const testimonials = socialProof.testimonials || [];
     return (
-      <section key="socialProof" className="relative overflow-hidden py-16">
+      <section key="socialProof" className="relative overflow-hidden py-10 sm:py-16">
         <div
           aria-hidden="true"
           className="absolute -top-24 -left-24 h-72 w-72 rounded-full bg-accent-pink/20 blur-3xl"
@@ -907,7 +1003,7 @@ export function HomePage({ previewContent = null, embedded = false }) {
         />
 
         <div className="relative mx-auto max-w-6xl px-4 lg:px-6">
-          <div className="mb-10 text-center">
+          <div className="mb-6 text-center sm:mb-10">
             {socialProof.eyebrow || editing ? (
               <EditableText
                 path="socialProof.eyebrow"
@@ -921,7 +1017,7 @@ export function HomePage({ previewContent = null, embedded = false }) {
             {/* LOJA-34: número de audiência é dado do negócio — fica só nos
                 indicadores, num lugar só, não no título. */}
             {socialProof.title || editing ? (
-              <h2 className="mx-auto max-w-2xl font-display text-3xl font-bold text-slate-900 sm:text-4xl">
+              <h2 className="mx-auto max-w-2xl font-display text-2xl font-bold text-slate-900 sm:text-4xl">
                 <EditableText path="socialProof.title" value={socialProof.title}>
                   <HighlightedText value={socialProof.title} single />
                 </EditableText>
@@ -983,7 +1079,7 @@ export function HomePage({ previewContent = null, embedded = false }) {
                   href={socialProof.instagramUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-br from-pink-500 via-fuchsia-500 to-amber-400 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:scale-105"
+                  className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-br from-pink-500 via-fuchsia-500 to-amber-400 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:scale-105 sm:w-auto"
                 >
                   <i className="bi bi-instagram" /> {socialProof.instagramLabel || 'Instagram'}
                 </a>
@@ -993,7 +1089,7 @@ export function HomePage({ previewContent = null, embedded = false }) {
                   href={socialProof.tiktokUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:scale-105"
+                  className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:scale-105 sm:w-auto"
                 >
                   <i className="bi bi-tiktok" /> {socialProof.tiktokLabel || 'TikTok'}
                 </a>

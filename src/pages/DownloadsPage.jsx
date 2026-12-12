@@ -357,11 +357,11 @@ export function DownloadsPage() {
         pathname="/downloads"
         noindex
       />
-      <section className="mx-auto max-w-4xl px-4 py-8 lg:px-6">
-        <header className="mb-6">
+      <section className="mx-auto max-w-4xl px-4 py-5 sm:py-8 lg:px-6">
+        <header className="mb-4 sm:mb-6">
           <p className="text-xs font-bold uppercase tracking-widest text-brand-600">Pós-compra</p>
           {/* Mesmo nome do link do cabeçalho (LOJA-49). */}
-          <h1 className="font-display text-3xl font-extrabold text-slate-900 sm:text-4xl">
+          <h1 className="font-display text-2xl font-extrabold text-slate-900 sm:text-4xl">
             Meus produtos
           </h1>
           <p className="mt-2 text-sm text-slate-600">
@@ -370,12 +370,15 @@ export function DownloadsPage() {
         </header>
 
         {customerSession?.email ? (
-          <nav aria-label="Área do cliente" className="mb-5 flex flex-wrap gap-2">
+          <nav
+            aria-label="Área do cliente"
+            className="no-scrollbar -mx-4 mb-4 flex gap-2 overflow-x-auto px-4 py-1 sm:mx-0 sm:mb-5 sm:flex-wrap sm:px-0 sm:py-0"
+          >
             <button
               type="button"
               aria-pressed={activeTab === 'products'}
               onClick={() => setActiveTab('products')}
-              className={`rounded-lg px-4 py-2 text-sm font-semibold ${activeTab === 'products' ? 'bg-brand-600 text-white' : 'bg-white text-slate-700 ring-1 ring-slate-200'}`}
+              className={`min-h-[44px] shrink-0 whitespace-nowrap rounded-lg px-4 py-2 text-sm font-semibold ${activeTab === 'products' ? 'bg-brand-600 text-white' : 'bg-white text-slate-700 ring-1 ring-slate-200'}`}
             >
               Produtos
             </button>
@@ -383,7 +386,7 @@ export function DownloadsPage() {
               type="button"
               aria-pressed={activeTab === 'history'}
               onClick={() => setActiveTab('history')}
-              className={`rounded-lg px-4 py-2 text-sm font-semibold ${activeTab === 'history' ? 'bg-brand-600 text-white' : 'bg-white text-slate-700 ring-1 ring-slate-200'}`}
+              className={`min-h-[44px] shrink-0 whitespace-nowrap rounded-lg px-4 py-2 text-sm font-semibold ${activeTab === 'history' ? 'bg-brand-600 text-white' : 'bg-white text-slate-700 ring-1 ring-slate-200'}`}
             >
               Histórico de pedidos
             </button>
@@ -391,7 +394,7 @@ export function DownloadsPage() {
               type="button"
               aria-pressed={activeTab === 'account'}
               onClick={() => setActiveTab('account')}
-              className={`rounded-lg px-4 py-2 text-sm font-semibold ${activeTab === 'account' ? 'bg-brand-600 text-white' : 'bg-white text-slate-700 ring-1 ring-slate-200'}`}
+              className={`min-h-[44px] shrink-0 whitespace-nowrap rounded-lg px-4 py-2 text-sm font-semibold ${activeTab === 'account' ? 'bg-brand-600 text-white' : 'bg-white text-slate-700 ring-1 ring-slate-200'}`}
             >
               Minha conta
             </button>
@@ -399,12 +402,12 @@ export function DownloadsPage() {
         ) : null}
 
         {customerSession?.email && activeTab === 'account' ? (
-          <article className="mb-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <article className="mb-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
             <h2 className="font-heading text-lg font-bold text-slate-900">Editar minha conta</h2>
             <AccountNameForm className="mt-1 max-w-md" submitLabel="Salvar alterações">
               <Link
                 to={ROUTES.conta}
-                className="text-xs font-semibold text-brand-700 hover:underline"
+                className="inline-flex min-h-[44px] items-center text-sm font-semibold text-brand-700 hover:underline"
               >
                 Privacidade e exclusão da conta
               </Link>
@@ -430,7 +433,7 @@ export function DownloadsPage() {
         ) : null}
 
         {(!customerSession?.email || activeTab === 'history') && (
-          <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <article className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
             <div className="mb-4 flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <h3 className="font-heading text-lg font-bold text-slate-900">
@@ -445,8 +448,9 @@ export function DownloadsPage() {
                   type="button"
                   onClick={() => loadOrder()}
                   disabled={loading}
-                  className="shrink-0 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-60"
+                  className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-1.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-60"
                 >
+                  <i className="bi bi-arrow-clockwise" aria-hidden="true" />
                   {loading ? 'Atualizando…' : 'Atualizar'}
                 </button>
               ) : null}
@@ -456,7 +460,7 @@ export function DownloadsPage() {
               <form
                 onSubmit={submitManualEmail}
                 noValidate
-                className="mb-4 flex flex-wrap items-end gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3"
+                className="mb-4 flex flex-col gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3 sm:flex-row sm:items-end"
               >
                 <div className="min-w-0 flex-1">
                   <label
@@ -468,16 +472,21 @@ export function DownloadsPage() {
                   <input
                     id="downloads-order-email"
                     type="email"
+                    autoComplete="email"
+                    inputMode="email"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
                     value={typedEmail}
                     onChange={(event) => setTypedEmail(event.target.value)}
                     placeholder="seu@email.com"
                     maxLength={254}
-                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-base focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-100 sm:text-sm"
+                    className="min-h-[44px] w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-base focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-100 sm:text-sm"
                   />
                 </div>
                 <button
                   type="submit"
-                  className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-brand-700"
+                  className="min-h-[44px] rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-brand-700"
                 >
                   Consultar pedido
                 </button>
@@ -517,7 +526,7 @@ export function DownloadsPage() {
                 </p>
                 <Link
                   to={`${ROUTES.login}?redirect=${ROUTES.downloads}`}
-                  className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-700"
+                  className="mt-3 inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-brand-600 px-5 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-700"
                 >
                   <i className="bi bi-box-arrow-in-right" aria-hidden="true" /> Entrar
                 </Link>
@@ -585,7 +594,7 @@ export function DownloadsPage() {
                           aria-label={`Abrir pedido ${code}`}
                           aria-current={isOpen ? 'true' : undefined}
                           onClick={() => openOrder(entry.orderId, entry.internalOrderId)}
-                          className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left transition ${
+                          className={`grid min-h-[56px] w-full grid-cols-[1fr_auto] items-center gap-x-2 gap-y-1.5 rounded-xl px-3 py-3 text-left transition sm:flex sm:gap-3 ${
                             isOpen
                               ? 'bg-brand-50 ring-1 ring-brand-200'
                               : 'bg-slate-50 hover:bg-slate-100'
@@ -605,7 +614,7 @@ export function DownloadsPage() {
                             ) : null}
                           </div>
                           <span
-                            className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold ${
+                            className={`col-start-1 row-start-2 shrink-0 justify-self-start rounded-full px-2.5 py-1 text-[11px] font-bold ${
                               PAYMENT_STATUS_STYLES[String(paymentStatus || '').toLowerCase()] ||
                               'bg-rose-100 text-rose-800'
                             }`}
@@ -613,7 +622,7 @@ export function DownloadsPage() {
                             {paymentStatusLabel(paymentStatus)}
                           </span>
                           <i
-                            className="bi bi-chevron-right shrink-0 text-slate-400"
+                            className="bi bi-chevron-right col-start-2 row-span-2 row-start-1 shrink-0 text-slate-400"
                             aria-hidden="true"
                           />
                         </button>
@@ -653,7 +662,7 @@ export function DownloadsPage() {
                       {(order.downloadTokens || []).map((item) => (
                         <li
                           key={item.token}
-                          className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-gradient-to-br from-brand-50 to-white p-3 ring-1 ring-brand-100"
+                          className="flex flex-col gap-2.5 rounded-xl bg-gradient-to-br from-brand-50 to-white p-3 ring-1 ring-brand-100 sm:flex-row sm:items-center sm:justify-between"
                         >
                           <div className="min-w-0">
                             <strong className="block text-sm text-slate-800">
@@ -674,9 +683,9 @@ export function DownloadsPage() {
                               href={buildDownloadUrl(item.token)}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-brand-700"
+                              className="inline-flex min-h-[48px] shrink-0 items-center justify-center gap-2 rounded-lg bg-brand-600 px-5 py-2 text-base font-semibold text-white shadow-sm transition hover:bg-brand-700 active:bg-brand-800 sm:min-h-[40px] sm:text-sm"
                             >
-                              <i className="bi bi-download" /> Baixar
+                              <i className="bi bi-download" aria-hidden="true" /> Baixar
                             </a>
                           )}
                         </li>
@@ -695,13 +704,13 @@ export function DownloadsPage() {
             <div className="mt-6 flex flex-wrap gap-2">
               <Link
                 to={ROUTES.produtos}
-                className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
+                className="inline-flex min-h-[44px] items-center rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
               >
                 Voltar para produtos
               </Link>
               <Link
                 to={ROUTES.checkout}
-                className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
+                className="inline-flex min-h-[44px] items-center rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
               >
                 Ir para checkout
               </Link>

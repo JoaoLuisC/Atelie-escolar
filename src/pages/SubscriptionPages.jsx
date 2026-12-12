@@ -209,7 +209,7 @@ export function UnsubscribePage() {
             onChange={(event) => setEmailInput(event.target.value)}
             disabled={status.state === 'loading'}
             placeholder="seu@email.com"
-            className="rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-100"
+            className="min-h-[46px] rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-base focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-100 sm:text-sm"
           />
           <button
             type="submit"
@@ -223,7 +223,7 @@ export function UnsubscribePage() {
 
       <Link
         to={ROUTES.home}
-        className="mt-6 inline-flex items-center gap-2 text-sm font-semibold text-brand-700 hover:underline"
+        className="mt-4 inline-flex min-h-[44px] items-center gap-2 text-sm font-semibold text-brand-700 hover:underline"
       >
         ← Voltar à home
       </Link>

@@ -405,9 +405,9 @@ export function CustomerAuthPage() {
   }
 
   const inputClass =
-    'w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-100 disabled:bg-slate-50';
+    'w-full min-h-[46px] rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-base sm:text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-100 disabled:bg-slate-50';
   const primaryBtnClass =
-    'inline-flex items-center justify-center gap-2 rounded-xl bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-700 disabled:bg-brand-300';
+    'inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-brand-600 px-4 py-2.5 text-base font-semibold text-white shadow-sm transition hover:bg-brand-700 disabled:bg-brand-300 sm:text-sm';
 
   let authForm = null;
 
@@ -454,6 +454,11 @@ export function CustomerAuthPage() {
             <input
               id="customer-login-email"
               type="email"
+              autoComplete="username"
+              inputMode="email"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               required
               value={loginForm.email}
               onChange={(event) => setLoginForm((prev) => ({ ...prev, email: event.target.value }))}
@@ -474,6 +479,7 @@ export function CustomerAuthPage() {
             <input
               id="customer-login-password"
               type="password"
+              autoComplete="current-password"
               required
               value={loginForm.password}
               onChange={(event) =>
@@ -499,7 +505,7 @@ export function CustomerAuthPage() {
             type="button"
             onClick={() => changeMode('forgot')}
             disabled={loading}
-            className="self-end text-xs font-semibold text-brand-700 transition hover:underline"
+            className="-my-1 inline-flex min-h-[44px] items-center self-end text-sm font-semibold text-brand-700 transition hover:underline"
           >
             Esqueci minha senha
           </button>
@@ -522,6 +528,11 @@ export function CustomerAuthPage() {
           <input
             id="customer-recovery-email"
             type="email"
+            autoComplete="email"
+            inputMode="email"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
             required
             value={recoveryForm.email}
             onChange={(event) =>
@@ -539,7 +550,7 @@ export function CustomerAuthPage() {
           type="button"
           onClick={() => changeMode('login')}
           disabled={loading}
-          className="text-xs font-semibold text-slate-500 transition hover:text-slate-700"
+          className="inline-flex min-h-[44px] items-center justify-center text-sm font-semibold text-slate-500 transition hover:text-slate-700"
         >
           ← Voltar para login
         </button>
@@ -558,6 +569,8 @@ export function CustomerAuthPage() {
           <input
             id="customer-register-name"
             type="text"
+            autoComplete="name"
+            autoCapitalize="words"
             required
             value={registerForm.name}
             onChange={(event) => setRegisterForm((prev) => ({ ...prev, name: event.target.value }))}
@@ -578,6 +591,11 @@ export function CustomerAuthPage() {
           <input
             id="customer-register-email"
             type="email"
+            autoComplete="email"
+            inputMode="email"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
             required
             value={registerForm.email}
             onChange={(event) =>
@@ -600,6 +618,7 @@ export function CustomerAuthPage() {
           <input
             id="customer-register-password"
             type="password"
+            autoComplete="new-password"
             required
             minLength={8}
             value={registerForm.password}
@@ -649,11 +668,11 @@ export function CustomerAuthPage() {
   }
 
   return (
-    <section className="flex min-h-screen items-center justify-center bg-gradient-to-br from-brand-100 via-white to-sky-50 px-4 py-10">
+    <section className="flex min-h-screen items-start justify-center bg-gradient-to-br from-brand-100 via-white to-sky-50 px-3 py-6 sm:items-center sm:px-4 sm:py-10">
       <SEO title="Entrar ou criar conta" pathname="/login" noindex />
-      <article className="w-full max-w-md rounded-3xl border border-slate-200 bg-white/85 p-6 shadow-xl backdrop-blur sm:p-8">
+      <article className="w-full max-w-md rounded-3xl border border-slate-200 bg-white/85 p-4 shadow-xl backdrop-blur sm:p-8">
         {!customerSession?.email && !deleteToken ? <LoginChooser active="cliente" /> : null}
-        <header className="mb-5">
+        <header className="mb-3 sm:mb-5">
           <p className="text-xs font-bold uppercase tracking-widest text-brand-600">Conta</p>
           <h1 className="font-display text-2xl font-extrabold text-slate-900">
             {customerSession?.email && !deleteToken ? 'Sua conta' : 'Acesso do cliente'}
@@ -665,9 +684,9 @@ export function CustomerAuthPage() {
           </p>
           <Link
             to={ROUTES.home}
-            className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-brand-700 hover:underline"
+            className="inline-flex min-h-[44px] items-center gap-1 text-sm font-semibold text-brand-700 hover:underline"
           >
-            <i className="bi bi-arrow-left" /> Voltar para a loja
+            <i className="bi bi-arrow-left" aria-hidden="true" /> Voltar para a loja
           </Link>
         </header>
 
@@ -691,7 +710,7 @@ export function CustomerAuthPage() {
                   to={`${ROUTES.login}?mode=login&redirect=${encodeURIComponent(
                     `${ROUTES.conta}?delete_token=${encodeURIComponent(deleteToken)}`,
                   )}`}
-                  className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-2 text-sm font-semibold text-white transition hover:bg-rose-700"
+                  className="mt-3 inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-rose-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-rose-700"
                 >
                   <i className="bi bi-box-arrow-in-right" aria-hidden="true" /> Entrar para
                   confirmar
@@ -702,7 +721,7 @@ export function CustomerAuthPage() {
                 type="button"
                 onClick={handleConfirmDeletion}
                 disabled={deleting || !authReady}
-                className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-2 text-sm font-semibold text-white transition hover:bg-rose-700 disabled:bg-rose-300"
+                className="mt-3 inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-rose-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-rose-700 disabled:bg-rose-300"
               >
                 <i className="bi bi-trash" /> {deleting ? 'Excluindo…' : 'Excluir permanentemente'}
               </button>
@@ -723,7 +742,7 @@ export function CustomerAuthPage() {
                   do checkout volta para ele; o padrão é Meus produtos. */}
               <Link
                 to={hasExplicitRedirect ? redirectTo : ROUTES.downloads}
-                className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-700"
+                className="mt-3 inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-1.5 text-sm font-semibold text-white transition hover:bg-emerald-700"
               >
                 {hasExplicitRedirect && redirectTo.startsWith(ROUTES.checkout)
                   ? 'Ir para checkout'
@@ -747,7 +766,7 @@ export function CustomerAuthPage() {
                 type="button"
                 onClick={handleExportData}
                 disabled={exporting}
-                className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 disabled:opacity-60"
+                className="mt-3 inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-100 disabled:opacity-60"
               >
                 <i className="bi bi-download" /> {exporting ? 'Preparando…' : 'Baixar meus dados'}
               </button>
@@ -767,7 +786,7 @@ export function CustomerAuthPage() {
                   type="button"
                   onClick={handleRequestDeletion}
                   disabled={deleting || deleteRequested}
-                  className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-rose-300 bg-white px-3 py-2 text-xs font-semibold text-rose-700 transition hover:bg-rose-100 disabled:opacity-60"
+                  className="mt-3 inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-rose-300 bg-white px-4 py-2 text-sm font-semibold text-rose-700 transition hover:bg-rose-100 disabled:opacity-60"
                 >
                   <i className="bi bi-trash" /> {deleting ? 'Enviando…' : 'Excluir minha conta'}
                 </button>
@@ -787,7 +806,7 @@ export function CustomerAuthPage() {
                   type="button"
                   aria-pressed={mode === 'login'}
                   onClick={() => changeMode('login')}
-                  className={`flex-1 rounded-md px-3 py-1.5 text-sm font-semibold transition ${
+                  className={`min-h-[40px] flex-1 rounded-md px-3 py-1.5 text-sm font-semibold transition ${
                     mode === 'login'
                       ? 'bg-white text-brand-700 shadow-sm'
                       : 'text-slate-600 hover:text-slate-800'
@@ -799,7 +818,7 @@ export function CustomerAuthPage() {
                   type="button"
                   aria-pressed={mode === 'register'}
                   onClick={() => changeMode('register')}
-                  className={`flex-1 rounded-md px-3 py-1.5 text-sm font-semibold transition ${
+                  className={`min-h-[40px] flex-1 rounded-md px-3 py-1.5 text-sm font-semibold transition ${
                     mode === 'register'
                       ? 'bg-white text-brand-700 shadow-sm'
                       : 'text-slate-600 hover:text-slate-800'

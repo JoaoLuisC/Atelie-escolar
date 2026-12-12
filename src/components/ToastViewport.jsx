@@ -42,9 +42,9 @@ export function ToastViewport({ toasts, onDismiss }) {
               type="button"
               onClick={() => onDismiss(toast.id)}
               aria-label="Fechar aviso"
-              className="rounded p-0.5 text-current/70 transition hover:bg-black/5 hover:text-current"
+              className="-my-2 -mr-2 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-current/70 transition hover:bg-black/5 hover:text-current"
             >
-              <i className="bi bi-x-lg text-xs" />
+              <i className="bi bi-x-lg text-xs" aria-hidden="true" />
             </button>
           </article>
         );

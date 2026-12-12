@@ -216,11 +216,11 @@ export function ResetPasswordPage() {
   }
 
   const inputClass =
-    'w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-100 disabled:bg-slate-50';
+    'w-full min-h-[46px] rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-base sm:text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-100 disabled:bg-slate-50';
 
   return (
-    <section className="flex min-h-screen items-center justify-center bg-gradient-to-br from-brand-100 via-white to-sky-50 px-4 py-10">
-      <article className="w-full max-w-md rounded-3xl border border-slate-200 bg-white/85 p-6 shadow-xl backdrop-blur sm:p-8">
+    <section className="flex min-h-screen items-start justify-center bg-gradient-to-br from-brand-100 via-white to-sky-50 px-3 py-6 sm:items-center sm:px-4 sm:py-10">
+      <article className="w-full max-w-md rounded-3xl border border-slate-200 bg-white/85 p-4 shadow-xl backdrop-blur sm:p-8">
         <header className="mb-5">
           <p className="text-xs font-bold uppercase tracking-widest text-brand-600">Conta</p>
           <h1 className="font-display text-2xl font-extrabold text-slate-900">Redefinir senha</h1>
@@ -229,9 +229,9 @@ export function ResetPasswordPage() {
           </p>
           <Link
             to={ROUTES.login}
-            className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-brand-700 hover:underline"
+            className="inline-flex min-h-[44px] items-center gap-1 text-sm font-semibold text-brand-700 hover:underline"
           >
-            <i className="bi bi-arrow-left" /> Voltar para o login
+            <i className="bi bi-arrow-left" aria-hidden="true" /> Voltar para o login
           </Link>
         </header>
 
@@ -246,6 +246,7 @@ export function ResetPasswordPage() {
             <input
               id="new-password"
               type="password"
+              autoComplete="new-password"
               required
               minLength={8}
               value={newPassword}
@@ -270,6 +271,7 @@ export function ResetPasswordPage() {
             <input
               id="confirm-password"
               type="password"
+              autoComplete="new-password"
               required
               minLength={8}
               value={confirmPassword}
@@ -283,7 +285,7 @@ export function ResetPasswordPage() {
           <button
             type="submit"
             disabled={loading}
-            className="inline-flex items-center justify-center gap-2 rounded-xl bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-700 disabled:bg-brand-300"
+            className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-brand-600 px-4 py-2.5 text-base font-semibold text-white shadow-sm transition hover:bg-brand-700 disabled:bg-brand-300 sm:text-sm"
           >
             {loading ? 'Salvando…' : 'Salvar nova senha'}
           </button>

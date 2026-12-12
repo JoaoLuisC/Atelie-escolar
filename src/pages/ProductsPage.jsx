@@ -74,7 +74,7 @@ export function ProductsPage() {
           className="absolute -bottom-24 -right-24 h-72 w-72 rounded-full bg-accent-sky/20 blur-3xl"
         />
 
-        <div className="relative mx-auto max-w-6xl px-4 py-12 lg:px-6 lg:py-16">
+        <div className="relative mx-auto max-w-6xl px-4 py-8 sm:py-12 lg:px-6 lg:py-16">
           <h1 className="font-display text-3xl font-extrabold text-slate-900 sm:text-4xl lg:text-5xl">
             Banners para toda
             <br />
@@ -85,7 +85,7 @@ export function ProductsPage() {
         </div>
       </section>
 
-      <section className="mx-auto max-w-6xl px-4 py-8 lg:px-6">
+      <section className="mx-auto max-w-6xl px-4 py-5 sm:py-8 lg:px-6">
         <div className="flex flex-col gap-6 lg:flex-row">
           <div className="lg:w-64 lg:shrink-0">
             <ProductSidebar
@@ -105,18 +105,22 @@ export function ProductsPage() {
           </div>
 
           <div className="min-w-0 flex-1">
+            {/* No celular a barra tem duas linhas: "Filtros" e a ordenação em
+                cima, e as categorias embaixo numa fileira que rola de lado até
+                a borda da tela. Numa linha só, os chips eram espremidos entre
+                os dois controles e saíam cortados ("Volta às Aul"). */}
             <div className="mb-4 flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={openSidebar}
                 aria-controls="product-filters"
                 aria-expanded={isSidebarOpen}
-                className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50 lg:hidden"
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50 lg:hidden"
               >
-                <i className="bi bi-sliders" /> Filtros
+                <i className="bi bi-sliders" aria-hidden="true" /> Filtros
               </button>
 
-              <div className="flex flex-1 flex-wrap gap-1.5 overflow-x-auto">
+              <div className="no-scrollbar order-last -mx-4 flex w-[calc(100%+2rem)] flex-none gap-2 overflow-x-auto px-4 py-1 sm:order-none sm:mx-0 sm:w-auto sm:flex-1 sm:flex-wrap sm:gap-1.5 sm:px-0 sm:py-0">
                 <CategoryChip
                   active={activeCategory === 'all'}
                   onClick={() => selectCategory('all')}
@@ -137,6 +141,7 @@ export function ProductsPage() {
               <SortDropdown
                 value={activeSort}
                 onChange={(event) => setActiveSort(event.target.value)}
+                className="ml-auto sm:ml-0"
               />
             </div>
 
@@ -184,7 +189,7 @@ function ActiveFilterTag({ label, onRemove }) {
         type="button"
         onClick={onRemove}
         aria-label={`Remover filtro: ${label}`}
-        className="inline-flex h-6 w-6 items-center justify-center rounded-full hover:bg-brand-100"
+        className="inline-flex h-9 w-9 items-center justify-center rounded-full hover:bg-brand-100 sm:h-6 sm:w-6"
       >
         <i className="bi bi-x-lg text-[10px]" aria-hidden="true" />
       </button>
@@ -203,7 +208,7 @@ function CategoryChip({ active, onClick, children }) {
       type="button"
       onClick={onClick}
       aria-pressed={active}
-      className={`shrink-0 rounded-full px-3 py-1.5 text-sm font-semibold transition ${
+      className={`inline-flex min-h-[40px] shrink-0 items-center rounded-full px-4 text-sm font-semibold transition sm:min-h-0 sm:px-3 sm:py-1.5 ${
         active
           ? 'bg-brand-600 text-white shadow-sm'
           : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50'

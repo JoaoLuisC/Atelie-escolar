@@ -83,7 +83,7 @@ export function ConsentPreferences() {
     <section
       id="cookies"
       aria-label="Preferências de cookies"
-      className="not-prose my-6 scroll-mt-20 rounded-2xl border border-slate-200 bg-slate-50 p-4 sm:p-5"
+      className="not-prose my-6 scroll-mt-20 rounded-2xl sm:scroll-mt-28 border border-slate-200 bg-slate-50 p-4 sm:p-5"
     >
       <h3 className="text-sm font-bold text-slate-900">Suas preferências de cookies</h3>
       <p className="mt-1 text-xs text-slate-600 sm:text-sm">
@@ -97,7 +97,7 @@ export function ConsentPreferences() {
           type="button"
           onClick={() => escolher(CONSENT_DENIED)}
           aria-pressed={state === CONSENT_DENIED}
-          className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
+          className="min-h-[44px] rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-100"
         >
           Apenas essenciais
         </button>
@@ -105,7 +105,7 @@ export function ConsentPreferences() {
           type="button"
           onClick={() => escolher(CONSENT_GRANTED)}
           aria-pressed={state === CONSENT_GRANTED}
-          className="rounded-lg bg-brand-600 px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-brand-700"
+          className="min-h-[44px] rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-700"
         >
           Aceitar todos
         </button>
