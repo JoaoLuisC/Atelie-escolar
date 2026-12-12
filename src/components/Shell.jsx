@@ -9,7 +9,7 @@ import { CartDrawer } from './CartDrawer';
 import { NewsletterSignup } from './NewsletterSignup';
 import { ROUTES } from '../constants/routes';
 import { SELLER } from '../constants/seller';
-import { DEFAULT_HOME_CONTENT, mergeHomeContent } from '../constants/home-content';
+import { DEFAULT_HOME_CONTENT, mergeHomeContent, stripHighlights } from '../constants/home-content';
 import { fetchStoreSettings } from '../services/store-settings';
 import { EditableText } from './EditableText';
 
@@ -40,6 +40,13 @@ function mobileSecondaryLinkClass() {
   return 'flex min-h-[44px] items-center gap-2 rounded-lg px-3 text-sm text-slate-500 transition hover:bg-slate-100 hover:text-slate-700';
 }
 
+// Rodapé no celular: cada link tem 44 px de altura de toque (antes eram 17 px
+// de texto colados uns nos outros); do `sm` para cima volta à lista compacta.
+const footerLinkClass =
+  'flex min-h-[44px] items-center text-slate-400 transition hover:text-white sm:inline sm:min-h-0';
+const legalLinkClass =
+  'inline-flex min-h-[44px] items-center px-2 transition hover:text-white sm:min-h-0 sm:px-0';
+
 // ── Contatos e redes do rodapé (LOJA-13) ─────────────────────────────
 // Facebook e Pinterest apontavam para a página inicial genérica de cada rede,
 // e o WhatsApp era o número fictício (11) 99999-9999. Endereço de contato é
@@ -52,13 +59,18 @@ const DESKTOP_MEDIA_QUERY = '(min-width: 1024px)';
 
 // Três alturas de barra de verdade: a altura do logo e o tamanho do nome
 // mudam junto com o espaçamento — só o padding não dava para notar.
+// No celular a barra fica sempre contida (ela é fixa no topo e a tela é
+// pequena); as três alturas se distinguem do tablet para cima.
 const NAV_SIZES = {
-  small: { pad: 'py-1', logo: 30, box: 'h-9 w-9', text: 'text-sm' },
-  medium: { pad: 'py-3', logo: 34, box: 'h-10 w-10', text: 'text-base' },
-  large: { pad: 'py-5', logo: 46, box: 'h-14 w-14', text: 'text-lg' },
+  small: { pad: 'py-1.5', logo: 'h-8', text: 'text-base sm:text-lg' },
+  medium: { pad: 'py-2 sm:py-4', logo: 'h-9 sm:h-11', text: 'text-lg sm:text-2xl' },
+  large: { pad: 'py-3 sm:py-8', logo: 'h-10 sm:h-14', text: 'text-lg sm:text-3xl' },
 };
 
-/** Logo da loja: a imagem enviada no painel ou a coruja padrão. */
+/**
+ * Logo do rodapé: a imagem enviada no painel ou a coruja padrão. Na barra do
+ * topo não há coruja: sem imagem enviada, o logo é o NOME da loja.
+ */
 function BrandLogo({ url, size }) {
   if (url) {
     return (
@@ -80,6 +92,11 @@ BrandLogo.propTypes = {
   size: PropTypes.number.isRequired,
 };
 
+// Cada página monta o seu Shell. Sem guardar a última configuração, toda troca
+// de página mostraria o nome e a altura PADRÃO por um instante antes de a
+// resposta chegar. Vale só enquanto a aba está aberta.
+let lastStoreContent = null;
+
 /**
  * @param {object} [props.storeContent] conteúdo vindo da prévia do painel; com
  *   ele o Shell não busca as configurações e mostra o rascunho.
@@ -93,7 +110,12 @@ export function Shell({ children, storeContent: previewContent = null }) {
   const { pushToast } = useToast();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [cartDrawerOpen, setCartDrawerOpen] = useState(false);
-  const [fetchedContent, setFetchedContent] = useState(DEFAULT_HOME_CONTENT);
+  const [fetchedContent, setFetchedContent] = useState(
+    () => lastStoreContent || DEFAULT_HOME_CONTENT,
+  );
+  // Na primeira visita o nome da loja espera a configuração chegar (ou
+  // falhar): mostrar o nome padrão e trocá-lo em seguida seria um pisca.
+  const [settingsReady, setSettingsReady] = useState(() => Boolean(lastStoreContent));
   const navRef = useRef(null);
 
   useEffect(() => {
@@ -101,9 +123,14 @@ export function Shell({ children, storeContent: previewContent = null }) {
     let active = true;
     fetchStoreSettings()
       .then((content) => {
-        if (active) setFetchedContent(mergeHomeContent(content));
+        lastStoreContent = mergeHomeContent(content);
+        if (!active) return;
+        setFetchedContent(lastStoreContent);
+        setSettingsReady(true);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (active) setSettingsReady(true);
+      });
     return () => {
       active = false;
     };
@@ -113,6 +140,13 @@ export function Shell({ children, storeContent: previewContent = null }) {
   const { navigation, footer } = storeContent;
   const navSize = NAV_SIZES[navigation.size] || NAV_SIZES.medium;
   const footerLogoUrl = footer.logoUrl || navigation.logoUrl;
+  // O nome pode vir com os *asteriscos* de destaque dos títulos; na barra ele
+  // sai limpo. Sem imagem de logo o nome É o logo, então aparece sempre —
+  // "Mostrar o nome" só vale ao lado de uma imagem enviada.
+  const brandName =
+    stripHighlights(navigation.title).trim() || DEFAULT_HOME_CONTENT.navigation.title;
+  const showBrandName = !navigation.logoUrl || navigation.showTitle !== false;
+  const brandReady = Boolean(previewContent) || settingsReady;
   const contactEmail = footer.contactEmail || CONTACT_EMAIL;
   const socialLinks = [
     { label: 'Instagram', icon: 'instagram', href: footer.instagramUrl },
@@ -203,19 +237,25 @@ export function Shell({ children, storeContent: previewContent = null }) {
         <div
           className={`mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 lg:px-6 ${navSize.pad}`}
         >
-          <Link to={ROUTES.home} className="flex items-center gap-2.5">
-            <span
-              className={`flex ${navSize.box} items-center justify-center rounded-xl bg-white shadow-sm ring-1 ring-brand-100`}
-            >
-              <BrandLogo url={navigation.logoUrl} size={navSize.logo} />
-            </span>
-            {navigation.showTitle !== false ? (
+          <Link
+            to={ROUTES.home}
+            aria-label={showBrandName ? undefined : brandName}
+            className="flex min-h-[44px] min-w-0 items-center gap-2.5"
+          >
+            {navigation.logoUrl ? (
+              <img
+                src={navigation.logoUrl}
+                alt=""
+                className={`${navSize.logo} w-auto max-w-[45vw] shrink-0 object-contain sm:max-w-[16rem]`}
+              />
+            ) : null}
+            {showBrandName ? (
               <EditableText
                 path="navigation.title"
                 value={navigation.title}
-                className={`hidden font-display ${navSize.text} font-bold uppercase tracking-wide text-slate-800 sm:inline`}
+                className={`min-w-0 bg-gradient-to-r from-brand-700 to-accent-pink bg-clip-text font-display ${navSize.text} font-extrabold leading-tight tracking-tight text-transparent ${brandReady ? '' : 'invisible'}`}
               >
-                {navigation.title}
+                {brandName}
               </EditableText>
             ) : null}
           </Link>
@@ -441,7 +481,7 @@ export function Shell({ children, storeContent: previewContent = null }) {
         <div className="mx-auto max-w-6xl px-4 py-14 lg:px-6">
           <div className="grid gap-10 md:grid-cols-4">
             <div className="md:col-span-2 md:pr-8">
-              <Link to={ROUTES.home} className="inline-flex items-center gap-2.5">
+              <Link to={ROUTES.home} className="inline-flex min-h-[44px] items-center gap-2.5">
                 <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-white">
                   <BrandLogo url={footerLogoUrl} size={30} />
                 </span>
@@ -470,7 +510,7 @@ export function Shell({ children, storeContent: previewContent = null }) {
                       target="_blank"
                       rel="noopener noreferrer"
                       aria-label={social.label}
-                      className="flex h-9 w-9 items-center justify-center rounded-md border border-slate-800 text-slate-400 transition hover:border-slate-700 hover:bg-slate-900 hover:text-white"
+                      className="flex h-11 w-11 items-center justify-center rounded-md border border-slate-800 text-lg text-slate-400 transition hover:border-slate-700 hover:bg-slate-900 hover:text-white"
                     >
                       <i className={`bi bi-${social.icon}`} aria-hidden="true" />
                     </a>
@@ -488,32 +528,29 @@ export function Shell({ children, storeContent: previewContent = null }) {
               >
                 {footer.navigationTitle}
               </EditableText>
-              <ul className="mt-4 space-y-2.5 text-sm">
+              <ul className="mt-2 grid grid-cols-2 gap-x-4 text-sm sm:mt-4 sm:block sm:space-y-2.5">
                 <li>
-                  <Link to={ROUTES.home} className="text-slate-400 transition hover:text-white">
+                  <Link to={ROUTES.home} className={footerLinkClass}>
                     Início
                   </Link>
                 </li>
                 <li>
-                  <Link to={ROUTES.produtos} className="text-slate-400 transition hover:text-white">
+                  <Link to={ROUTES.produtos} className={footerLinkClass}>
                     Produtos
                   </Link>
                 </li>
                 <li>
-                  <Link to={comoFuncionaTo} className="text-slate-400 transition hover:text-white">
+                  <Link to={comoFuncionaTo} className={footerLinkClass}>
                     Como funciona
                   </Link>
                 </li>
                 <li>
-                  <Link to={ROUTES.login} className="text-slate-400 transition hover:text-white">
+                  <Link to={ROUTES.login} className={footerLinkClass}>
                     Minha conta
                   </Link>
                 </li>
                 <li>
-                  <Link
-                    to={ROUTES.downloads}
-                    className="text-slate-400 transition hover:text-white"
-                  >
+                  <Link to={ROUTES.downloads} className={footerLinkClass}>
                     {/* LOJA-49: mesmo nome do cabeçalho e do h1 de /downloads. */}
                     Meus produtos
                   </Link>
@@ -530,11 +567,11 @@ export function Shell({ children, storeContent: previewContent = null }) {
               >
                 {footer.contactTitle}
               </EditableText>
-              <ul className="mt-4 space-y-2.5 text-sm">
+              <ul className="mt-2 text-sm sm:mt-4 sm:space-y-2.5">
                 <li>
                   <a
                     href={`mailto:${contactEmail}`}
-                    className="flex items-center gap-2 text-slate-400 transition hover:text-white"
+                    className="flex min-h-[44px] items-center gap-2 text-slate-400 transition hover:text-white sm:min-h-0"
                   >
                     <i className="bi bi-envelope" aria-hidden="true" />
                     {/* break-all: a 768 px a coluna é estreita e o endereço vazava, criando rolagem horizontal. */}
@@ -547,7 +584,7 @@ export function Shell({ children, storeContent: previewContent = null }) {
                       href={footer.whatsappUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="flex items-center gap-2 text-slate-400 transition hover:text-white"
+                      className="flex min-h-[44px] items-center gap-2 text-slate-400 transition hover:text-white sm:min-h-0"
                     >
                       <i className="bi bi-whatsapp" aria-hidden="true" />
                       {footer.whatsappLabel || 'WhatsApp'}
@@ -574,24 +611,21 @@ export function Shell({ children, storeContent: previewContent = null }) {
                 {SELLER.name} · CNPJ {SELLER.cnpj} · {SELLER.city}
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-              <Link to={ROUTES.privacidade} className="transition hover:text-white">
+            <div className="flex flex-wrap items-center justify-center gap-x-1 sm:gap-x-4 sm:gap-y-1">
+              <Link to={ROUTES.privacidade} className={legalLinkClass}>
                 Privacidade
               </Link>
-              <Link to={ROUTES.termos} className="transition hover:text-white">
+              <Link to={ROUTES.termos} className={legalLinkClass}>
                 Termos
               </Link>
-              <Link
-                to={{ pathname: ROUTES.termos, hash: '#licenca' }}
-                className="transition hover:text-white"
-              >
+              <Link to={{ pathname: ROUTES.termos, hash: '#licenca' }} className={legalLinkClass}>
                 Licença de uso
               </Link>
               {/* A revogação do consentimento (LGPD art. 8º §5º) só era
                   alcançável lendo a política até o meio. */}
               <Link
                 to={{ pathname: ROUTES.privacidade, hash: '#cookies' }}
-                className="transition hover:text-white"
+                className={legalLinkClass}
               >
                 Cookies
               </Link>

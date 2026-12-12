@@ -561,7 +561,7 @@ export function HomeContentEditor() {
           <Section
             {...sectionProps('navigation')}
             title="Barra de navegação"
-            description="Logo, nome e altura do cabeçalho, em todas as páginas da loja."
+            description="Logo, nome e altura do cabeçalho, em todas as páginas da loja. Sem imagem de logo, o nome da loja aparece escrito no lugar dela."
           >
             <ImageUploadField
               label="Logo da loja"
@@ -572,7 +572,7 @@ export function HomeContentEditor() {
             />
             <div className="grid gap-3 sm:grid-cols-2">
               <Field
-                label="Nome ao lado do logo"
+                label="Nome da loja"
                 value={content.navigation.title}
                 onChange={(v) => update('navigation', 'title', v)}
                 maxLength={80}
@@ -591,7 +591,7 @@ export function HomeContentEditor() {
                 checked={content.navigation.showTitle !== false}
                 onChange={(event) => update('navigation', 'showTitle', event.target.checked)}
               />
-              Mostrar o nome ao lado do logo
+              Mostrar o nome ao lado da imagem do logo
             </label>
           </Section>
 
@@ -784,12 +784,12 @@ export function HomeContentEditor() {
                   label="Emojis"
                   value={content.hero.icons}
                   onChange={(v) => update('hero', 'icons', v)}
-                  help="Separe por vírgula, por exemplo: 📚, ✏️, ⭐. Vazio = os emojis padrão. Com imagens enviadas abaixo, os emojis não aparecem."
+                  help="Separe por vírgula, por exemplo: 📚, ✏️, 🎨. Vazio = os desenhos padrão (coruja, livro, tesoura, apontador, caderno, régua, lápis e paleta). Com imagens enviadas abaixo, os emojis não aparecem."
                   maxLength={100}
                 />
                 <div className="rounded-lg border border-slate-200 bg-white p-3">
                   <p className="text-sm font-medium text-slate-700">
-                    Imagens no lugar dos emojis (até {HERO_MAX_FLOATING_IMAGES})
+                    Imagens no lugar dos desenhos (até {HERO_MAX_FLOATING_IMAGES})
                   </p>
                   <p className="text-xs text-slate-500">{IMAGE_SLOTS.floating.hint}</p>
                   <div className="mt-2 grid gap-2 sm:grid-cols-2">

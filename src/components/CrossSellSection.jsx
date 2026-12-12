@@ -66,17 +66,20 @@ export function CrossSellSection({ productId }) {
   return (
     <section
       aria-labelledby="cross-sell-title"
-      className="mt-8 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6"
+      className="mt-6 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:mt-8 sm:p-6"
     >
       <header className="mb-4">
         <p className="text-xs font-bold uppercase tracking-widest text-brand-600">
           Você também pode gostar
         </p>
-        <h2 id="cross-sell-title" className="font-display text-xl font-bold text-slate-900">
+        <h2
+          id="cross-sell-title"
+          className="font-display text-lg font-bold text-slate-900 sm:text-xl"
+        >
           {title}
         </h2>
       </header>
-      <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <ul className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {items.map((item) => (
           <li key={item.id}>
             <Link

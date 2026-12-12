@@ -39,19 +39,21 @@ export function AccountNameForm({ title, submitLabel = 'Salvar nome', className 
       </label>
       <input
         id="account-name"
+        autoComplete="name"
+        autoCapitalize="words"
         value={name ?? customerSession?.name ?? ''}
         onChange={(event) => setName(event.target.value)}
         minLength={2}
         maxLength={120}
         required
-        className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-100"
+        className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-100"
       />
       <p className="mt-2 text-xs text-slate-500">E-mail: {customerSession?.email}</p>
       <div className="mt-3 flex flex-wrap items-center gap-3">
         <button
           type="submit"
           disabled={saving}
-          className="rounded-lg bg-brand-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-brand-700 disabled:opacity-60"
+          className="min-h-[44px] rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-brand-700 disabled:opacity-60"
         >
           {saving ? 'Salvando…' : submitLabel}
         </button>

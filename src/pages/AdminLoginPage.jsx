@@ -164,10 +164,10 @@ export function AdminLoginPage() {
   }
 
   return (
-    <section className="flex min-h-screen items-center justify-center bg-gradient-to-br from-violet-100 via-white to-sky-50 px-4 py-10">
+    <section className="flex min-h-screen items-start justify-center bg-gradient-to-br from-violet-100 via-white to-sky-50 px-3 py-6 sm:items-center sm:px-4 sm:py-10">
       {/* Título próprio da aba e fora dos buscadores (ADM-18 / LOJA-26). */}
       <SEO title="Entrar no painel" pathname={ROUTES.admin} noindex />
-      <article className="w-full max-w-md rounded-3xl border border-slate-200 bg-white/80 p-8 shadow-2xl backdrop-blur">
+      <article className="w-full max-w-md rounded-3xl border border-slate-200 bg-white/80 p-4 shadow-2xl backdrop-blur sm:p-8">
         <LoginChooser active="professor" />
         <div className="mb-6 flex flex-col items-center gap-3 text-center">
           <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-violet-500 to-violet-700 text-white shadow-lg">
@@ -289,7 +289,7 @@ export function AdminLoginPage() {
                   type="button"
                   onClick={handleSendEmailCode}
                   disabled={loading || sendingEmail}
-                  className="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold text-violet-700 hover:underline disabled:text-slate-400"
+                  className="mt-1 inline-flex min-h-[44px] items-center gap-1.5 text-sm font-semibold text-violet-700 hover:underline disabled:text-slate-400"
                 >
                   <i className="bi bi-envelope" />
                   {sendingEmail
@@ -305,7 +305,7 @@ export function AdminLoginPage() {
           <button
             type="submit"
             disabled={loading}
-            className="mt-2 inline-flex items-center justify-center gap-2 rounded-xl bg-violet-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-violet-700 disabled:bg-violet-300"
+            className="mt-2 inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-violet-600 px-4 py-2.5 text-base font-semibold text-white shadow-sm transition hover:bg-violet-700 disabled:bg-violet-300 sm:text-sm"
           >
             {loading ? (
               <i className="bi bi-arrow-clockwise animate-spin" />
@@ -324,15 +324,18 @@ export function AdminLoginPage() {
 
         {/* A conta do admin é uma conta Supabase como a dos clientes: a
             redefinição de senha da loja serve para ela também (ADM-18). */}
-        <div className="mt-5 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-x-2 text-sm">
           <Link
             to={`${ROUTES.login}?mode=forgot&redirect=${encodeURIComponent(ROUTES.admin)}`}
-            className="font-semibold text-violet-700 hover:underline"
+            className="inline-flex min-h-[44px] items-center font-semibold text-violet-700 hover:underline"
           >
             Esqueci minha senha
           </Link>
-          <Link to={ROUTES.home} className="text-slate-500 hover:text-slate-700 hover:underline">
-            <i className="bi bi-arrow-left" /> Voltar à loja
+          <Link
+            to={ROUTES.home}
+            className="inline-flex min-h-[44px] items-center gap-1 text-slate-500 hover:text-slate-700 hover:underline"
+          >
+            <i className="bi bi-arrow-left" aria-hidden="true" /> Voltar à loja
           </Link>
         </div>
       </article>

@@ -27,19 +27,19 @@ function LegalLayout({ title, description, pathname, children }) {
         <nav className="mt-10 flex flex-wrap gap-2 text-xs">
           <Link
             to={ROUTES.privacidade}
-            className="rounded-lg border border-slate-200 bg-white px-3 py-2 font-semibold text-slate-700 hover:bg-slate-50"
+            className="inline-flex min-h-[44px] items-center rounded-lg border border-slate-200 bg-white px-3.5 py-2 font-semibold text-slate-700 hover:bg-slate-50"
           >
             Política de Privacidade
           </Link>
           <Link
             to={ROUTES.termos}
-            className="rounded-lg border border-slate-200 bg-white px-3 py-2 font-semibold text-slate-700 hover:bg-slate-50"
+            className="inline-flex min-h-[44px] items-center rounded-lg border border-slate-200 bg-white px-3.5 py-2 font-semibold text-slate-700 hover:bg-slate-50"
           >
             Termos de Uso
           </Link>
           <Link
             to={ROUTES.home}
-            className="rounded-lg border border-slate-200 bg-white px-3 py-2 font-semibold text-slate-700 hover:bg-slate-50"
+            className="inline-flex min-h-[44px] items-center rounded-lg border border-slate-200 bg-white px-3.5 py-2 font-semibold text-slate-700 hover:bg-slate-50"
           >
             Voltar para a home
           </Link>

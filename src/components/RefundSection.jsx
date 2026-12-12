@@ -87,7 +87,7 @@ export function RefundSection({ orderCode, internalOrderId, refunds }) {
           <button
             type="button"
             onClick={() => refunds.reload()}
-            className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700"
+            className="inline-flex min-h-[44px] items-center rounded-lg border border-slate-200 bg-white px-3.5 py-1.5 text-sm font-semibold text-slate-700"
           >
             Tentar de novo
           </button>
@@ -109,7 +109,7 @@ export function RefundSection({ orderCode, internalOrderId, refunds }) {
               setPhone('');
               setOpen(true);
             }}
-            className="rounded-lg border border-rose-200 bg-white px-3 py-1.5 text-xs font-semibold text-rose-700 disabled:opacity-60"
+            className="inline-flex min-h-[44px] items-center rounded-lg border border-rose-200 bg-white px-3.5 py-1.5 text-sm font-semibold text-rose-700 disabled:opacity-60"
           >
             {support ? 'Pedir suporte ou devolução' : 'Desistir da compra'}
           </button>

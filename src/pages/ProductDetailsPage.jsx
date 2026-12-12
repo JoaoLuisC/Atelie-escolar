@@ -192,12 +192,12 @@ export function ProductDetailsPage() {
           noindex
         />
       )}
-      <section className="mx-auto max-w-6xl px-4 py-8 lg:px-6">
+      <section className="mx-auto max-w-6xl px-4 pb-8 pt-2 sm:pt-6 lg:px-6">
         <Link
           to={ROUTES.produtos}
-          className="mb-4 inline-flex items-center gap-1.5 text-sm font-semibold text-brand-700 hover:underline"
+          className="mb-1 inline-flex min-h-[44px] items-center gap-1.5 text-sm font-semibold text-brand-700 hover:underline sm:mb-2"
         >
-          <i className="bi bi-arrow-left" /> Voltar ao catálogo
+          <i className="bi bi-arrow-left" aria-hidden="true" /> Voltar ao catálogo
         </Link>
 
         {loading ? (
@@ -242,7 +242,7 @@ export function ProductDetailsPage() {
         ) : null}
 
         {!loading && !error && product ? (
-          <article className="grid gap-6 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm md:grid-cols-2 md:p-6">
+          <article className="grid gap-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm md:grid-cols-2 md:gap-6 md:p-6">
             {/* GALERIA — `min-w-0`: sem isso a fileira de miniaturas (5 × 64 px) vira a
                 largura mínima da coluna e a página rola de lado no celular. */}
             <div className="min-w-0">
@@ -277,7 +277,7 @@ export function ProductDetailsPage() {
               </div>
 
               {mediaList.length > 1 ? (
-                <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
+                <div className="no-scrollbar -mx-4 mt-3 flex gap-2 overflow-x-auto px-4 pb-1 md:mx-0 md:px-0">
                   {mediaList.map((m, i) => {
                     const isActive = i === activeMediaIndex;
                     return (
@@ -317,24 +317,24 @@ export function ProductDetailsPage() {
             <div className="flex min-w-0 flex-col">
               <div className="flex flex-wrap items-center gap-2">
                 {product.category ? (
-                  <span className="inline-flex rounded-full bg-brand-50 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-brand-700">
+                  <span className="inline-flex rounded-full bg-brand-50 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-brand-700">
                     {product.category}
                   </span>
                 ) : null}
                 {product.featured ? (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700 ring-1 ring-amber-200">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700 ring-1 ring-amber-200">
                     <i className="bi bi-star-fill" /> Destaque
                   </span>
                 ) : null}
                 {product.isKit ? (
-                  <span className="inline-flex rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 ring-1 ring-emerald-200">
+                  <span className="inline-flex rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 ring-1 ring-emerald-200">
                     KIT
                   </span>
                 ) : null}
               </div>
 
               {/* LOJA-20: o nome do produto é o título da página. */}
-              <h1 className="mt-3 font-display text-2xl font-bold text-slate-900 sm:text-3xl">
+              <h1 className="mt-2 font-display text-2xl font-bold leading-tight text-slate-900 sm:mt-3 sm:text-3xl">
                 {product.name}
               </h1>
               {/* whitespace-pre-line: as quebras de linha digitadas no painel
@@ -423,20 +423,22 @@ export function ProductDetailsPage() {
 
               <ProductBenefits items={product.benefits} className="mt-5" />
 
-              <div className="mt-6 flex flex-wrap gap-2">
+              {/* Do `md` para cima os botões ficam aqui, ao lado da galeria. No
+                  celular quem compra é a barra presa ao rodapé (logo abaixo). */}
+              <div className="mt-6 hidden gap-2 md:flex">
                 <button
                   type="button"
                   onClick={onBuyNow}
-                  className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-brand-600 px-5 py-3 text-base font-semibold text-white shadow-sm transition hover:bg-brand-700"
+                  className="inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-brand-600 px-5 py-3 text-base font-semibold text-white shadow-sm transition hover:bg-brand-700"
                 >
-                  <i className="bi bi-lightning-charge-fill" /> Comprar agora
+                  <i className="bi bi-lightning-charge-fill" aria-hidden="true" /> Comprar agora
                 </button>
                 <button
                   type="button"
                   onClick={onAddToCart}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-base font-semibold text-slate-700 transition hover:bg-slate-50"
+                  className="inline-flex min-h-[48px] items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-4 py-3 text-base font-semibold text-slate-700 transition hover:bg-slate-50"
                 >
-                  <i className="bi bi-cart-plus" /> Adicionar
+                  <i className="bi bi-cart-plus" aria-hidden="true" /> Adicionar
                 </button>
               </div>
             </div>
@@ -448,6 +450,49 @@ export function ProductDetailsPage() {
             <ProductReviews items={product.reviews} />
             <ProductFaq items={product.faq} />
             <CrossSellSection productId={product.id} />
+
+            {/* ── COMPRA NO CELULAR ────────────────────────────────────
+                Em tela estreita a página é uma coluna só: foto, nome, a
+                descrição inteira (mais de uma tela de texto) e só então o
+                preço e os botões. Quem chegava pelo Instagram precisava rolar
+                ~1.500 px para achar "Comprar agora".
+
+                Esta barra fica presa ao rodapé da tela enquanto a pessoa lê.
+                É `sticky`, não `fixed`: por ser o último item da seção, ela
+                para de acompanhar quando a seção acaba e NÃO cobre o rodapé do
+                site (contato, termos). `-mx-4` desfaz o respiro lateral da
+                seção para a barra ir de borda a borda. z-20 fica abaixo do
+                cabeçalho (z-30), do banner de cookies (z-40) e do carrinho. */}
+            <div className="pb-safe sticky bottom-0 z-20 -mx-4 mt-6 flex items-center gap-2 border-t border-slate-200 bg-white/95 px-4 pt-3 shadow-[0_-8px_24px_-12px_rgba(15,23,42,0.25)] backdrop-blur md:hidden">
+              <div className="min-w-0 flex-1">
+                <span className="block font-display text-xl font-bold leading-tight text-brand-700">
+                  {formatPrice(product.price)}
+                </span>
+                {product.originalPrice && product.originalPrice > product.price ? (
+                  <span className="block text-xs text-slate-500 line-through">
+                    <span className="sr-only">Preço anterior: </span>
+                    {formatPrice(product.originalPrice)}
+                  </span>
+                ) : (
+                  <span className="block truncate text-xs text-slate-500">PDF digital</span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={onAddToCart}
+                aria-label="Adicionar ao carrinho"
+                className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-xl text-slate-700 transition active:bg-slate-100"
+              >
+                <i className="bi bi-cart-plus" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={onBuyNow}
+                className="inline-flex h-12 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-brand-600 px-5 text-base font-semibold text-white shadow-sm transition active:bg-brand-800"
+              >
+                <i className="bi bi-lightning-charge-fill" aria-hidden="true" /> Comprar agora
+              </button>
+            </div>
           </>
         ) : null}
       </section>

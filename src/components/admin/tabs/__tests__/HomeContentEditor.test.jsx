@@ -94,7 +94,7 @@ describe('HomeContentEditor', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Editar pelos campos' }));
     const nav = document.getElementById('secao-navigation');
     fireEvent.click(within(nav).getByText('Barra de navegação'));
-    fireEvent.change(within(nav).getByLabelText('Nome ao lado do logo'), {
+    fireEvent.change(within(nav).getByLabelText('Nome da loja'), {
       target: { value: 'Loja da Ana' },
     });
     fireEvent.click(screen.getAllByRole('button', { name: 'Salvar página' })[0]);

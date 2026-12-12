@@ -51,3 +51,108 @@
     animation: none;
   }
 }
+
+/* ──────────────────────────────────────────────────────────────────────
+   CELULAR (revisão mobile de 07/12/2026)
+   A maior parte das visitas chega pelo celular, vinda das redes sociais.
+   ────────────────────────────────────────────────────────────────────── */
+
+@layer base {
+  html {
+    /* O Safari do iPhone aumenta o texto sozinho ao deitar o aparelho. */
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    /* Sem o clarão cinza do toque: os botões já têm estado próprio. */
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* Âncoras (#como-funciona, #contato, #cookies) não param embaixo do
+     cabeçalho fixo. */
+  :target {
+    scroll-margin-top: 5rem;
+  }
+
+  /* Do tablet para cima a barra do topo pode ser a alta (≈ 108 px). */
+  @media (min-width: 640px) {
+    :target {
+      scroll-margin-top: 7.5rem;
+    }
+  }
+}
+
+/* O Safari do iPhone dá ZOOM na página ao focar um campo com letra menor que
+   16 px — e não desfaz ao sair: a pessoa termina de digitar o e-mail com a
+   tela cortada dos lados. Os campos do app usam `text-sm` (14 px), então em
+   tela de toque ou estreita eles sobem para 16 px. `!important` porque as
+   classes utilitárias têm especificidade maior que o seletor de elemento. */
+@media (pointer: coarse), (max-width: 639px) {
+  input:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file']),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
+@layer utilities {
+  /* Fileira que rola de lado (chips, vitrines) sem a barra de rolagem. */
+  .no-scrollbar {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* Altura real da tela do celular: `100vh` inclui a área atrás da barra de
+     endereço, e o rodapé de um painel lateral ficava escondido atrás dela. */
+  .h-screen-safe {
+    height: 100vh;
+    height: 100dvh;
+  }
+  .max-h-screen-safe {
+    max-height: 100vh;
+    max-height: 100dvh;
+  }
+
+  /* Respiro para a barra de gestos do iPhone em barras fixas no rodapé. */
+  .pb-safe {
+    padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+  }
+}
+
+/* ── TABELA DO PAINEL VIRA LISTA DE CARTÕES NO CELULAR ─────────────────
+   Pedidos e Produtos são tabelas de 4–5 colunas. Em 360 px elas rolavam de
+   lado e a coluna que importa (Detalhes, Editar, Pausar) ficava FORA da tela:
+   a dona da loja precisava arrastar cada tabela para achar o botão.
+
+   Com `.table-stack`, abaixo de 640 px cada linha vira um cartão de duas
+   colunas e as células se reorganizam por `order` (classes `max-sm:order-*`
+   em cada <td>). O <thead> continua no DOM, só fora da vista — os rótulos das
+   colunas seguem disponíveis para o leitor de tela. Do `sm` para cima nada
+   muda: é a mesma tabela. */
+@media (max-width: 639px) {
+  .table-stack,
+  .table-stack tbody {
+    display: block;
+  }
+  .table-stack thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+  }
+  .table-stack tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+    padding: 0.75rem;
+  }
+  .table-stack td {
+    display: block;
+    min-width: 0;
+    padding: 0;
+  }
+}

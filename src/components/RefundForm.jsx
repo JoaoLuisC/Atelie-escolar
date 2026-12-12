@@ -103,24 +103,26 @@ export function RefundForm({
         Telefone (opcional)
         <input
           type="tel"
+          inputMode="tel"
+          autoComplete="tel"
           value={phone}
           maxLength={40}
           onChange={(event) => onPhoneChange(event.target.value)}
           className={INPUT}
         />
       </label>
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <button
           disabled={pending}
           type="submit"
-          className="rounded-lg bg-brand-600 px-3 py-2 text-sm font-semibold text-white disabled:opacity-60"
+          className="min-h-[44px] rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
         >
           {pending ? 'Enviando…' : support ? 'Enviar pedido de suporte' : 'Confirmar desistência'}
         </button>
         <button
           type="button"
           onClick={onCancel}
-          className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
+          className="min-h-[44px] rounded-lg border border-slate-300 px-4 py-2 text-sm"
         >
           Cancelar
         </button>

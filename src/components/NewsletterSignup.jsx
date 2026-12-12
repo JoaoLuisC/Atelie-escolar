@@ -72,12 +72,12 @@ export function NewsletterSignup({ source = 'footer', className = '' }) {
           value={email}
           onChange={(event) => setEmail(event.target.value)}
           disabled={status.type === 'loading' || status.type === 'success'}
-          className="min-w-0 flex-1 rounded-lg border border-white/20 bg-white/10 px-3 py-2 text-sm text-white placeholder:text-white/50 focus:border-accent-yellow focus:outline-none focus:ring-2 focus:ring-accent-yellow/30"
+          className="min-h-[44px] min-w-0 flex-1 rounded-lg border border-white/20 bg-white/10 px-3 py-2 text-sm text-white placeholder:text-white/50 focus:border-accent-yellow focus:outline-none focus:ring-2 focus:ring-accent-yellow/30"
         />
         <button
           type="submit"
           disabled={status.type === 'loading' || status.type === 'success'}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-accent-yellow px-4 py-2 text-sm font-semibold text-brand-900 transition hover:scale-105 disabled:cursor-not-allowed disabled:opacity-60"
+          className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-lg bg-accent-yellow px-4 py-2 text-sm font-semibold text-brand-900 transition hover:scale-105 disabled:cursor-not-allowed disabled:opacity-60"
         >
           {status.type === 'loading' ? 'Enviando…' : 'Inscrever'}
         </button>
@@ -96,7 +96,7 @@ export function NewsletterSignup({ source = 'footer', className = '' }) {
           {status.message}
         </p>
       ) : null}
-      <p className="text-[10px] text-white/50">
+      <p className="text-xs text-white/60">
         Você pode cancelar a qualquer momento — link no rodapé de todos os emails.
       </p>
     </form>

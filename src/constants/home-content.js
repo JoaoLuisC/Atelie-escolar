@@ -27,7 +27,7 @@ export const IMAGE_SLOTS = Object.freeze({
     width: 512,
     height: 512,
     maxBytes: 300 * 1024,
-    hint: 'Quadrada, 512 × 512 px, PNG com fundo transparente. Aparece com 40 px na barra e 36 px no rodapé.',
+    hint: 'Quadrada, 512 × 512 px, PNG com fundo transparente. Aparece com até 56 px de altura na barra do topo e 30 px no rodapé.',
   },
   heroImage: {
     width: 1200,

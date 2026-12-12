@@ -473,10 +473,10 @@ export function CheckoutPage() {
         pathname="/checkout"
         noindex
       />
-      <section className="mx-auto max-w-6xl px-4 py-8 lg:px-6">
-        <div className="grid gap-6 lg:grid-cols-[1fr_1.2fr]">
+      <section className="mx-auto max-w-6xl px-4 py-5 sm:py-8 lg:px-6">
+        <div className="grid gap-4 sm:gap-6 lg:grid-cols-[1fr_1.2fr]">
           {/* RESUMO */}
-          <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <article className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
             <header className="mb-4 flex items-start justify-between gap-3">
               <div>
                 <p className="text-xs font-bold uppercase tracking-widest text-brand-600">
@@ -496,7 +496,7 @@ export function CheckoutPage() {
                 <p>Seu carrinho está vazio.</p>
                 <Link
                   to={ROUTES.produtos}
-                  className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-brand-700"
+                  className="mt-3 inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-brand-600 px-5 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-700"
                 >
                   <i className="bi bi-bag" aria-hidden="true" /> Ver produtos
                 </Link>
@@ -509,7 +509,7 @@ export function CheckoutPage() {
                     className="flex items-center gap-3 rounded-xl bg-slate-50 px-3 py-2.5"
                   >
                     <div className="min-w-0 flex-1">
-                      <strong className="block truncate text-sm text-slate-800">{item.name}</strong>
+                      <strong className="line-clamp-2 text-sm text-slate-800">{item.name}</strong>
                       <span className="text-xs font-semibold text-brand-700">
                         {formatPrice(item.price)}
                       </span>
@@ -517,7 +517,8 @@ export function CheckoutPage() {
                     <button
                       type="button"
                       onClick={() => removeFromCart(item.id)}
-                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-rose-50 hover:text-rose-700"
+                      aria-label={`Remover ${item.name}`}
+                      className="inline-flex min-h-[40px] shrink-0 items-center rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-rose-50 hover:text-rose-700"
                     >
                       Remover
                     </button>
@@ -564,7 +565,7 @@ export function CheckoutPage() {
           </article>
 
           {/* PAGAMENTO */}
-          <article className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <article className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
             <header>
               <p className="text-xs font-bold uppercase tracking-widest text-brand-600">
                 Finalização segura
@@ -604,7 +605,7 @@ export function CheckoutPage() {
                 {returnOrderId ? (
                   <Link
                     to={`${ROUTES.downloads}?order=${encodeURIComponent(returnOrderId)}`}
-                    className="mt-2 flex w-fit items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-amber-700"
+                    className="mt-2 flex min-h-[44px] w-fit items-center gap-1.5 rounded-lg bg-amber-600 px-4 py-1.5 text-sm font-semibold text-white transition hover:bg-amber-700"
                   >
                     Acompanhar pedido <i className="bi bi-arrow-right" aria-hidden="true" />
                   </Link>
@@ -632,19 +633,19 @@ export function CheckoutPage() {
                   Entre com Google ou crie sua conta com e-mail e senha abaixo. Sua conta permite
                   acessar os produtos após a compra.
                 </p>
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-col gap-1 sm:flex-row sm:gap-2">
                   <button
                     type="button"
                     onClick={onGoogleSignIn}
                     disabled={googleLoading || processing}
-                    className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-100 disabled:opacity-60"
+                    className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-100 disabled:opacity-60"
                   >
                     <GoogleLogo />
                     {googleLoading ? 'Abrindo Google…' : 'Continuar com o Google'}
                   </button>
                   <Link
                     to={`${ROUTES.login}?mode=login&redirect=${ROUTES.checkout}`}
-                    className="inline-flex items-center justify-center rounded-lg px-3 py-2 text-xs font-semibold text-brand-700 transition hover:underline"
+                    className="inline-flex min-h-[44px] items-center justify-center rounded-lg px-3 py-2 text-sm font-semibold text-brand-700 transition hover:underline"
                   >
                     Já tenho conta
                   </Link>
@@ -663,6 +664,9 @@ export function CheckoutPage() {
                 <input
                   id="checkout-name"
                   type="text"
+                  autoComplete="name"
+                  autoCapitalize="words"
+                  enterKeyHint="next"
                   placeholder="Seu nome"
                   disabled={processing}
                   aria-invalid={Boolean(errors.name)}
@@ -690,6 +694,12 @@ export function CheckoutPage() {
                 <input
                   id="checkout-email"
                   type="email"
+                  inputMode="email"
+                  autoComplete="email"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  enterKeyHint="next"
                   placeholder="seu@email.com"
                   disabled={processing}
                   readOnly={Boolean(accountEmail)}
@@ -768,7 +778,7 @@ export function CheckoutPage() {
                     aria-describedby={
                       errors.acceptedDownloadTerms ? 'checkout-terms-error' : undefined
                     }
-                    className="mt-0.5 h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500"
+                    className="mt-0.5 h-5 w-5 shrink-0 rounded border-slate-300 accent-brand-600 focus:ring-brand-500"
                     {...register('acceptedDownloadTerms', {
                       required:
                         'Confirme que leu como funcionam o download e a devolução antes de pagar.',
@@ -795,11 +805,11 @@ export function CheckoutPage() {
                 ) : null}
               </div>
 
-              <div className="mt-2 rounded-2xl bg-gradient-to-br from-brand-50 to-slate-50 p-4">
+              <div className="mt-2 rounded-2xl bg-gradient-to-br from-brand-50 to-slate-50 p-3 sm:p-4">
                 <button
                   type="submit"
                   disabled={processing || !cart.length}
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-br from-brand-600 to-brand-800 px-5 py-3 text-base font-semibold text-white shadow-brand transition hover:scale-[1.01] disabled:cursor-not-allowed disabled:from-slate-300 disabled:to-slate-400 disabled:shadow-none"
+                  className="inline-flex min-h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-br from-brand-600 to-brand-800 px-5 py-3 text-base font-semibold text-white shadow-brand transition hover:scale-[1.01] disabled:cursor-not-allowed disabled:from-slate-300 disabled:to-slate-400 disabled:shadow-none"
                 >
                   {processing ? (
                     <>
@@ -817,7 +827,7 @@ export function CheckoutPage() {
                     href={paymentUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-brand-300 bg-white px-5 py-2.5 text-sm font-semibold text-brand-700 transition hover:bg-brand-50"
+                    className="mt-2 inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-brand-300 bg-white px-5 py-2.5 text-sm font-semibold text-brand-700 transition hover:bg-brand-50"
                   >
                     <i className="bi bi-box-arrow-up-right" aria-hidden="true" /> Abrir pagamento
                   </a>
@@ -827,7 +837,7 @@ export function CheckoutPage() {
                   <button
                     type="button"
                     onClick={cancelProcessing}
-                    className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-50"
+                    className="mt-2 inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-50"
                   >
                     <i className="bi bi-x-circle" aria-hidden="true" /> Cancelar e tentar de novo
                   </button>
@@ -835,7 +845,7 @@ export function CheckoutPage() {
 
                 <div
                   aria-label="Selos de confiança"
-                  className="mt-3 flex flex-wrap justify-center gap-x-3 gap-y-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500"
+                  className="mt-3 flex flex-wrap justify-center gap-x-3 gap-y-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500"
                 >
                   <span className="inline-flex items-center gap-1">
                     <i className="bi bi-shield-lock-fill text-emerald-600" /> Compra segura
