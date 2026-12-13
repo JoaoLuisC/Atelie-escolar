@@ -89,6 +89,9 @@ export function ModalWizard({
   // e acusava "imagem obrigatória" antes de a pessoa ver a Mídia (ADM-32).
   // Agora Enter nesses passos equivale a "Avançar"; só no último salva.
   const handleFormSubmit = (event) => {
+    // Submit que não é DESTE form (um form de dentro, num portal ou aninhado,
+    // borbulhando pelo React) não avança nem salva o wizard (M41).
+    if (event.target !== event.currentTarget) return;
     if (!isLastStep) {
       event.preventDefault();
       onStepChange(currentStep + 1);

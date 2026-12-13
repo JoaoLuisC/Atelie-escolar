@@ -32,6 +32,12 @@ const consumeCustomerSessionFromAuthCallback = vi.fn();
 const loginCustomerWithEmail = vi.fn();
 const logoutCustomerSession = vi.fn();
 const registerCustomerWithEmail = vi.fn();
+const isCustomerOAuthCallback = vi.fn(() => false);
+const purgeLegacySupabaseStorage = vi.fn();
+
+vi.mock('../../services/supabase-browser', () => ({
+  purgeLegacySupabaseStorage: (...args) => purgeLegacySupabaseStorage(...args),
+}));
 
 vi.mock('../../services/admin-auth', () => ({
   getAdminSession: (...args) => getAdminSession(...args),
@@ -43,6 +49,7 @@ vi.mock('../../services/customer-auth', () => ({
   fetchCustomerSession: (...args) => fetchCustomerSession(...args),
   consumeCustomerSessionFromAuthCallback: (...args) =>
     consumeCustomerSessionFromAuthCallback(...args),
+  isCustomerOAuthCallback: (...args) => isCustomerOAuthCallback(...args),
   loginCustomerWithEmail: (...args) => loginCustomerWithEmail(...args),
   loginCustomerWithGoogle: vi.fn(),
   logoutCustomerSession: (...args) => logoutCustomerSession(...args),
@@ -91,6 +98,7 @@ beforeEach(() => {
   getAdminSession.mockResolvedValue({ authenticated: false });
   fetchCustomerSession.mockResolvedValue(null);
   consumeCustomerSessionFromAuthCallback.mockResolvedValue(null);
+  isCustomerOAuthCallback.mockReturnValue(false);
 });
 
 describe('bootstrap', () => {
@@ -224,6 +232,31 @@ describe('cliente', () => {
 
     await waitFor(() => expect(screen.getByTestId('customer')).toHaveTextContent('nenhum'));
   });
+
+  it('logout esquece o pedido lembrado no navegador (M37)', async () => {
+    localStorage.setItem('lastOrder', JSON.stringify({ orderId: 'ORD-A', uid: 'u-a' }));
+    localStorage.setItem('lastOrderId', 'ORD-VELHO');
+    fetchCustomerSession.mockResolvedValue({ email: 'cliente@exemplo.com', uid: 'u-a' });
+    await montar();
+    logoutCustomerSession.mockResolvedValue(undefined);
+
+    await ctx.atual.logoutCustomer();
+
+    expect(localStorage.getItem('lastOrder')).toBeNull();
+    expect(localStorage.getItem('lastOrderId')).toBeNull();
+  });
+
+  it('logout que falhou mantém o pedido lembrado (a conta continua aberta)', async () => {
+    localStorage.setItem('lastOrder', JSON.stringify({ orderId: 'ORD-A', uid: 'u-a' }));
+    fetchCustomerSession.mockResolvedValue({ email: 'cliente@exemplo.com', uid: 'u-a' });
+    await montar();
+    logoutCustomerSession.mockRejectedValue(new Error('Falhou.'));
+
+    await expect(ctx.atual.logoutCustomer()).rejects.toThrow('Falhou.');
+
+    expect(localStorage.getItem('lastOrder')).not.toBeNull();
+    localStorage.clear();
+  });
 });
 
 describe('setCustomerSession', () => {
@@ -300,5 +333,55 @@ describe('callback do OAuth', () => {
     await montar();
 
     expect(screen.getByTestId('ready')).toHaveTextContent('true');
+  });
+
+  it('na volta do Google, fica "concluindo" até a troca terminar (M38)', async () => {
+    isCustomerOAuthCallback.mockReturnValue(true);
+    let concluir;
+    consumeCustomerSessionFromAuthCallback.mockReturnValue(
+      new Promise((resolve) => {
+        concluir = resolve;
+      }),
+    );
+
+    await montar();
+    expect(ctx.atual.customerOAuthPending).toBe(true);
+
+    concluir({ email: 'google@exemplo.com' });
+
+    await waitFor(() => expect(ctx.atual.customerOAuthPending).toBe(false));
+    expect(ctx.atual.customerOAuthError).toBe('');
+  });
+
+  it('falha do callback vira erro no contexto, para a tela mostrar (M38)', async () => {
+    isCustomerOAuthCallback.mockReturnValue(true);
+    consumeCustomerSessionFromAuthCallback.mockRejectedValue(
+      Object.assign(new Error('Muitas tentativas.'), { code: 'RATE_LIMITED' }),
+    );
+
+    await montar();
+
+    await waitFor(() => expect(ctx.atual.customerOAuthError).toBe('Muitas tentativas.'));
+    expect(ctx.atual.customerOAuthPending).toBe(false);
+    expect(screen.getByTestId('customer')).toHaveTextContent('nenhum');
+  });
+
+  it('sem rede, o erro do navegador (em inglês) vira texto em português (M38)', async () => {
+    isCustomerOAuthCallback.mockReturnValue(true);
+    consumeCustomerSessionFromAuthCallback.mockRejectedValue(new TypeError('Failed to fetch'));
+
+    await montar();
+
+    await waitFor(() => expect(ctx.atual.customerOAuthError).toMatch(/sem conexão com a loja/));
+  });
+});
+
+describe('tokens antigos do Supabase (G3)', () => {
+  it('o boot tira do localStorage a sessão que a versão anterior deixou', async () => {
+    // O que a função apaga está testado em supabase-browser.test.js; aqui,
+    // que o boot a chama — sem baixar o SDK.
+    await montar();
+
+    expect(purgeLegacySupabaseStorage).toHaveBeenCalledTimes(1);
   });
 });

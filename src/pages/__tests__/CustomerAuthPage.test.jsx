@@ -40,6 +40,8 @@ describe('CustomerAuthPage', () => {
     Object.assign(authState, {
       authReady: true,
       customerSession: null,
+      customerOAuthPending: false,
+      customerOAuthError: '',
       loginCustomer: vi.fn(async () => {
         throw new Error('E-mail ou senha incorretos.');
       }),
@@ -169,6 +171,8 @@ describe('CustomerAuthPage · volta do login com Google', () => {
     Object.assign(authState, {
       authReady: true,
       customerSession: { uid: 'u1', email: 'cliente@gmail.com', name: 'Cliente', role: 'customer' },
+      customerOAuthPending: false,
+      customerOAuthError: '',
       loginCustomer: vi.fn(),
       loginCustomerGoogle: vi.fn(),
       registerCustomer: vi.fn(),
@@ -196,5 +200,26 @@ describe('CustomerAuthPage · volta do login com Google', () => {
   it('sem ter vindo do Google, quem já está logado vê o aviso (não é redirecionado)', () => {
     renderComRotas('/login');
     expect(screen.getByText('Você já está conectado')).toBeInTheDocument();
+  });
+
+  it('enquanto a troca do Google roda, mostra "Concluindo login" e trava o botão (M38)', () => {
+    authState.customerSession = null;
+    authState.customerOAuthPending = true;
+    authState.customerOAuthError = '';
+    renderComRotas('/login?oauth=google&code=abc&redirect=/checkout');
+
+    expect(screen.getByRole('status')).toHaveTextContent('Concluindo login com Google');
+    expect(screen.getByRole('button', { name: /Continuar com o Google/ })).toBeDisabled();
+  });
+
+  it('falha da troca do Google aparece na tela, não some em silêncio (M38)', () => {
+    authState.customerSession = null;
+    authState.customerOAuthPending = false;
+    authState.customerOAuthError = 'Muitas tentativas. Aguarde um instante e tente de novo.';
+    renderComRotas('/login?oauth=google&redirect=/checkout');
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Muitas tentativas');
+    expect(screen.queryByText('Concluindo login com Google…')).toBeNull();
+    expect(screen.getByRole('button', { name: /Continuar com o Google/ })).toBeEnabled();
   });
 });

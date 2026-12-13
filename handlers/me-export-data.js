@@ -37,10 +37,15 @@ const log = createLogger('me-export-data');
 //     JSON exportado circula por e-mail e Drive; token vivo dentro dele vira
 //     link de download vazado. Vão o produto, a validade e se já foi usado,
 //     que é a informação. O link em si continua saindo por /downloads.
-//   • `analytics_events` e `page_views`. São chaveados por `session_id` do
-//     navegador, que não está ligado à identidade no servidor — para devolver
-//     "os eventos dela" seria preciso primeiro CRIAR essa ligação, ou seja,
-//     produzir dado pessoal novo para cumprir um pedido de acesso.
+//   • `analytics_events` de NAVEGAÇÃO e `page_views`. São chaveados por
+//     `session_id` do navegador, que não está ligado à identidade no servidor
+//     — para devolver "os eventos dela" seria preciso primeiro CRIAR essa
+//     ligação, ou seja, produzir dado pessoal novo para cumprir um pedido de
+//     acesso. Os eventos ligados a um PEDIDO dela (`order_id`) entram, dentro
+//     de cada pedido (achado M22: o texto antigo dizia que não havia ligação
+//     nenhuma, e havia).
+//   • O valor do token em `download_logs`. Os registros de download entram
+//     (IP, navegador e data): são a prova que a loja usa numa devolução.
 //   • `security_events`. Registram tentativa de ataque por IP; entregá-los sob
 //     demanda a quem pede conta o que a detecção enxerga.
 // ════════════════════════════════════════════════════════════════════
@@ -74,31 +79,61 @@ async function resolveIdentidade(uid) {
   };
 }
 
+/**
+ * Pedidos do titular, com tudo o que a loja guarda ligado a cada um.
+ *
+ * Achado M22: o select antigo trazia só códigos, status e valores. Faltavam
+ * os dados do comprador gravados no pedido (nome, e-mail, CPF, telefone), a
+ * atribuição de marketing, o aceite dos termos de download, os registros de
+ * download (IP e navegador, usados contra a cliente numa devolução) e os
+ * eventos de analytics ligados ao pedido.
+ *
+ * @returns {Promise<{ lista: object[], codigoPorId: Map<string, string> }>}
+ */
 async function montarPedidos(uid) {
   const pedidos = await listTableRows('orders', {
     select:
-      'id,order_code,status,payment_status,total_amount,discount_amount,coupon_code,created_at,completed_at',
+      'id,order_code,status,payment_status,total_amount,discount_amount,coupon_code,created_at,completed_at,customer_name,customer_email,customer_cpf,customer_phone,attribution_data,download_terms_accepted_at',
     filters: [{ column: 'customer_id', value: uid }],
     orderBy: 'created_at',
     ascending: false,
   });
 
-  if (pedidos.length === 0) return [];
+  const codigoPorId = new Map(pedidos.map((pedido) => [String(pedido.id), pedido.order_code]));
+  if (pedidos.length === 0) return { lista: [], codigoPorId };
 
   const ids = pedidos.map((pedido) => pedido.id);
-  const itens = await listTableRows('order_items', {
-    select: 'order_id,product_id,product_name,unit_price,quantity',
-    filters: [{ column: 'order_id', operator: 'in', value: `(${ids.join(',')})` }],
-  });
-
-  const tokens = await listTableRows('download_tokens', {
-    select: 'order_id,product_id,product_name,used,used_at,expires_at,created_at',
-    filters: [{ column: 'order_id', operator: 'in', value: `(${ids.join(',')})` }],
-  });
+  const doPedido = { column: 'order_id', operator: 'in', value: `(${ids.join(',')})` };
+  const [itens, tokens, registrosDeDownload, eventos] = await Promise.all([
+    listTableRows('order_items', {
+      select: 'order_id,product_id,product_name,unit_price,quantity',
+      filters: [doPedido],
+    }),
+    listTableRows('download_tokens', {
+      select: 'order_id,product_id,product_name,used,used_at,expires_at,created_at',
+      filters: [doPedido],
+    }),
+    // Sem a coluna `token` — ver a nota no topo.
+    listTableRows('download_logs', {
+      select: 'order_id,product_id,ip_address,user_agent,downloaded_at',
+      filters: [doPedido],
+      orderBy: 'downloaded_at',
+      ascending: true,
+    }),
+    listTableRows('analytics_events', {
+      select: 'order_id,event_name,properties,source,created_at',
+      filters: [doPedido],
+      orderBy: 'created_at',
+      ascending: true,
+    }),
+  ]);
 
   const porPedido = (linhas, id) => linhas.filter((linha) => String(linha.order_id) === String(id));
+  const nomeDoProduto = new Map(
+    [...itens, ...tokens].map((linha) => [String(linha.product_id), linha.product_name]),
+  );
 
-  return pedidos.map((pedido) => ({
+  const lista = pedidos.map((pedido) => ({
     codigo: pedido.order_code,
     status: pedido.status,
     statusPagamento: pedido.payment_status,
@@ -107,6 +142,14 @@ async function montarPedidos(uid) {
     cupom: pedido.coupon_code || null,
     criadoEm: pedido.created_at,
     concluidoEm: pedido.completed_at,
+    comprador: {
+      nome: pedido.customer_name || null,
+      email: pedido.customer_email || null,
+      cpf: pedido.customer_cpf || null,
+      telefone: pedido.customer_phone || null,
+    },
+    atribuicao: pedido.attribution_data || {},
+    termosDeDownloadAceitosEm: pedido.download_terms_accepted_at || null,
     itens: porPedido(itens, pedido.id).map((item) => ({
       produto: item.product_name,
       precoUnitario: Number(item.unit_price || 0),
@@ -120,12 +163,26 @@ async function montarPedidos(uid) {
       jaUtilizado: token.used === true,
       utilizadoEm: token.used_at || null,
     })),
+    registrosDeDownload: porPedido(registrosDeDownload, pedido.id).map((registro) => ({
+      produto: nomeDoProduto.get(String(registro.product_id)) || null,
+      ip: registro.ip_address || '',
+      navegador: registro.user_agent || '',
+      baixadoEm: registro.downloaded_at,
+    })),
+    eventos: porPedido(eventos, pedido.id).map((evento) => ({
+      evento: evento.event_name,
+      propriedades: evento.properties || {},
+      origem: evento.source || '',
+      em: evento.created_at,
+    })),
   }));
+
+  return { lista, codigoPorId };
 }
 
 async function montarNewsletter(email) {
   const inscricao = await getTableRow('email_subscribers', {
-    select: 'email,confirmed,confirmed_at,unsubscribed_at,created_at',
+    select: 'email,confirmed,confirmed_at,unsubscribed_at,created_at,source,attribution_data',
     filters: [{ column: 'email', value: email }],
   });
 
@@ -137,12 +194,15 @@ async function montarNewsletter(email) {
     confirmadaEm: inscricao.confirmed_at || null,
     descadastradaEm: inscricao.unsubscribed_at || null,
     inscritaEm: inscricao.created_at,
+    origem: inscricao.source || null,
+    atribuicao: inscricao.attribution_data || {},
   };
 }
 
 async function montarCarrinhos(email) {
   const carrinhos = await listTableRows('abandoned_carts', {
-    select: 'items,total_amount,recovered_at,reminder_sent_at,created_at,updated_at',
+    select:
+      'items,total_amount,recovered_at,reminder_sent_at,created_at,updated_at,attribution_data',
     filters: [{ column: 'email', value: email }],
     orderBy: 'updated_at',
     ascending: false,
@@ -155,6 +215,24 @@ async function montarCarrinhos(email) {
     lembreteEnviadoEm: carrinho.reminder_sent_at || null,
     criadoEm: carrinho.created_at,
     atualizadoEm: carrinho.updated_at,
+    atribuicao: carrinho.attribution_data || {},
+  }));
+}
+
+/** E-mails que a loja mandou para o endereço da conta: tipo, situação e data. */
+async function montarEmailsEnviados(email) {
+  const envios = await listTableRows('email_sent_log', {
+    select: 'kind,status,sent_at,created_at',
+    filters: [{ column: 'email', value: email }],
+    orderBy: 'created_at',
+    ascending: false,
+  });
+
+  return envios.map((envio) => ({
+    tipo: envio.kind,
+    situacao: envio.status,
+    enviadoEm: envio.sent_at || null,
+    registradoEm: envio.created_at,
   }));
 }
 
@@ -177,7 +255,9 @@ async function montarDevolucoes(uid) {
   // quantas vezes) são dados DA PESSOA gravados no pedido de devolução: pesam
   // na decisão da loja, então a titular tem direito de vê-los.
   return solicitacoes.map((item) => ({
-    pedido: item.order_id,
+    // O id interno do pedido não diz nada à pessoa; quem chama troca pelo
+    // código do pedido (achado M22).
+    pedidoId: item.order_id,
     motivo: item.reason || '',
     motivoCategoria: item.reason_category || '',
     fluxo: item.flow || '',
@@ -230,13 +310,25 @@ module.exports = async function meExportDataHandler(req, res) {
       });
     }
 
-    const [pedidos, newsletter, carrinhos, perfil, devolucoes] = await Promise.all([
+    const [
+      { lista: pedidos, codigoPorId },
+      newsletter,
+      carrinhos,
+      perfil,
+      devolucoesBrutas,
+      emailsEnviados,
+    ] = await Promise.all([
       montarPedidos(identidade.uid),
       montarNewsletter(identidade.email),
       montarCarrinhos(identidade.email),
       montarPerfil(identidade.uid),
       montarDevolucoes(identidade.uid),
+      montarEmailsEnviados(identidade.email),
     ]);
+    const devolucoes = devolucoesBrutas.map(({ pedidoId, ...item }) => ({
+      pedido: codigoPorId.get(String(pedidoId)) || null,
+      ...item,
+    }));
 
     // Rastro de que o acesso aconteceu — sem PII no evento, só o fato.
     await recordSecurityEvent({
@@ -259,14 +351,15 @@ module.exports = async function meExportDataHandler(req, res) {
       solicitacoesDeDevolucao: devolucoes,
       newsletter,
       carrinhosAbandonados: carrinhos,
+      emailsEnviados,
       // O que fica de fora vai DENTRO do arquivo, não só no código: um export
       // silencioso sobre suas próprias omissões é pior que um export honesto
       // sobre elas.
       naoIncluido: {
         tokensDeDownload:
-          'O valor do link é credencial de uso único, não dado pessoal. Produto, validade e uso aparecem em cada pedido; o link continua em /downloads.',
+          'O valor do link é credencial de uso único, não dado pessoal. Produto, validade, uso e os registros de download (IP, navegador e data) aparecem em cada pedido; o link continua em /downloads.',
         analytics:
-          'Eventos de navegação são guardados por identificador de sessão do navegador, sem ligação com sua identidade no servidor.',
+          'Os eventos ligados aos seus pedidos aparecem em cada pedido. Os demais eventos de navegação são guardados só pelo identificador de sessão do navegador, sem ligação com sua identidade no servidor.',
         seguranca: 'Registros de segurança são tratados por IP e não são ligados à sua conta.',
       },
     });

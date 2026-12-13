@@ -106,6 +106,7 @@ const FECHADAS = [
   'rate_limit_hit',
   'coupon_customer_usage',
   'refund_requests',
+  'email_suppressions',
 ];
 
 /** GET sem linhas: só a contagem, pelo header. Nunca devolve conteúdo. */

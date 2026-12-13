@@ -1,5 +1,32 @@
 import { classifyByCumulative } from '../../../utils/abc';
-import { toDateSafe } from '../../../utils/date';
+import { addDaysToKey, addMonthsToKey, zonedDayKey, zonedMonthKey } from '../../../utils/timezone';
+
+// Dia e mês dos gráficos são os de Brasília (M28), não os do navegador nem o
+// UTC do `toISOString()`: a venda das 22:00 de 30/11 é de novembro, e o "vs
+// mês anterior" do card precisa usar o mesmo mês que o servidor usou no
+// "Faturamento do mês" ao lado. `now` é parâmetro para o teste fixar o relógio.
+
+/** Data de referência do pedido: aprovação, ou criação na falta dela. */
+function orderDate(order) {
+  return order.completedAt || order.createdAt;
+}
+
+/** `YYYY-MM-DD` → `dd/mm`. */
+function dayLabel(dayKey) {
+  const [, month, day] = dayKey.split('-');
+  return `${day}/${month}`;
+}
+
+/** `YYYY-MM` → nome do mês em pt-BR (`options` do `toLocaleDateString`). */
+function monthLabel(monthKey, options) {
+  const [year, month] = monthKey.split('-').map(Number);
+  // Meio do mês em UTC, formatado em UTC: nenhum fuso consegue empurrar o
+  // rótulo para o mês vizinho.
+  return new Date(Date.UTC(year, month - 1, 15)).toLocaleDateString('pt-BR', {
+    ...options,
+    timeZone: 'UTC',
+  });
+}
 
 export function deriveApprovedOrders(orders) {
   return (orders || []).filter((order) => order.paymentStatus === 'approved');
@@ -26,19 +53,14 @@ export function deriveProductPerformance(products, approvedOrders) {
   return base.sort((a, b) => b.qty - a.qty);
 }
 
-export function deriveMonthlyComparison(approvedOrders) {
-  const now = new Date();
+export function deriveMonthlyComparison(approvedOrders, now = new Date()) {
+  const currentMonth = zonedMonthKey(now);
   const months = [0, 1].map((offset) => {
-    const date = new Date(now.getFullYear(), now.getMonth() - offset, 1);
-    const start = new Date(date.getFullYear(), date.getMonth(), 1);
-    const end = new Date(date.getFullYear(), date.getMonth() + 1, 1);
+    const key = addMonthsToKey(currentMonth, -offset);
     // Só a 1ª letra em maiúscula: o `capitalize` do CSS fazia "Setembro De 2026" (ADM-20).
-    const rawLabel = date.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
+    const rawLabel = monthLabel(key, { month: 'long', year: 'numeric' });
     const label = rawLabel.charAt(0).toUpperCase() + rawLabel.slice(1);
-    const monthOrders = approvedOrders.filter((order) => {
-      const dt = new Date(order.completedAt || order.createdAt || 0);
-      return dt >= start && dt < end;
-    });
+    const monthOrders = approvedOrders.filter((order) => zonedMonthKey(orderDate(order)) === key);
 
     const gross = monthOrders.reduce((sum, order) => sum + Number(order.totalAmount || 0), 0);
     const qty = monthOrders.length;
@@ -78,23 +100,30 @@ export function deriveRecentOrders(orders, limit = 8) {
   return ordered.slice(0, limit);
 }
 
-export function deriveDailyRevenue(approvedOrders, days = 7) {
-  const now = new Date();
-  const labels = [];
-  const values = [];
+/** Soma de `totalAmount` por dia de Brasília (`YYYY-MM-DD`). */
+function revenueByDay(approvedOrders) {
   const map = new Map();
-
-  for (const order of approvedOrders) {
-    const dt = toDateSafe(order.completedAt || order.createdAt);
-    if (!dt) continue;
-    const key = dt.toISOString().slice(0, 10);
+  for (const order of approvedOrders || []) {
+    const key = zonedDayKey(orderDate(order));
+    if (!key) continue;
     map.set(key, (map.get(key) || 0) + Number(order.totalAmount || 0));
   }
+  return map;
+}
 
-  for (let i = days - 1; i >= 0; i -= 1) {
-    const dt = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
-    const key = dt.toISOString().slice(0, 10);
-    labels.push(dt.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }));
+/** Os últimos `days` dias de Brasília, do mais antigo a hoje. */
+function lastDayKeys(days, now) {
+  const today = zonedDayKey(now);
+  return Array.from({ length: days }, (_, index) => addDaysToKey(today, index - (days - 1)));
+}
+
+export function deriveDailyRevenue(approvedOrders, days = 7, now = new Date()) {
+  const labels = [];
+  const values = [];
+  const map = revenueByDay(approvedOrders);
+
+  for (const key of lastDayKeys(days, now)) {
+    labels.push(dayLabel(key));
     values.push(map.get(key) || 0);
   }
 
@@ -135,23 +164,18 @@ export function deriveCategoryRevenue(products, approvedOrders, limit = 5) {
   }));
 }
 
-export function deriveFaturamentoSeries(approvedOrders, monthsCount = 6) {
+export function deriveFaturamentoSeries(approvedOrders, monthsCount = 6, now = new Date()) {
   const months = [];
-  const now = new Date();
+  const currentMonth = zonedMonthKey(now);
 
   for (let i = monthsCount - 1; i >= 0; i -= 1) {
-    const dt = new Date(now.getFullYear(), now.getMonth() - i, 1);
-    const start = new Date(dt.getFullYear(), dt.getMonth(), 1);
-    const end = new Date(dt.getFullYear(), dt.getMonth() + 1, 1);
+    const key = addMonthsToKey(currentMonth, -i);
     const value = approvedOrders
-      .filter((order) => {
-        const date = toDateSafe(order.completedAt || order.createdAt);
-        return date && date >= start && date < end;
-      })
+      .filter((order) => zonedMonthKey(orderDate(order)) === key)
       .reduce((sum, order) => sum + Number(order.totalAmount || 0), 0);
 
     months.push({
-      label: dt.toLocaleDateString('pt-BR', { month: 'short' }),
+      label: monthLabel(key, { month: 'short' }),
       value,
     });
   }
@@ -245,30 +269,25 @@ export function deriveAbcCurve(productPerformance) {
   return { totalRevenue, items, summary };
 }
 
-export function deriveMonthSparkline(approvedOrders, days = 14) {
-  const now = new Date();
-  const map = new Map();
-  for (const order of approvedOrders || []) {
-    const dt = toDateSafe(order.completedAt || order.createdAt);
-    if (!dt) continue;
-    const key = dt.toISOString().slice(0, 10);
-    map.set(key, (map.get(key) || 0) + Number(order.totalAmount || 0));
-  }
-
-  const values = [];
-  for (let i = days - 1; i >= 0; i -= 1) {
-    const dt = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
-    const key = dt.toISOString().slice(0, 10);
-    values.push(map.get(key) || 0);
-  }
-  return values;
+export function deriveMonthSparkline(approvedOrders, days = 14, now = new Date()) {
+  const map = revenueByDay(approvedOrders);
+  return lastDayKeys(days, now).map((key) => map.get(key) || 0);
 }
+
+// Teto de faixas da vitrine. Espelho de `MAX_HOME_SECTIONS` em
+// lib/store-content.js (o servidor descarta o que passar disso); a paridade é
+// conferida em src/components/admin/utils/__tests__/admin-utils.test.js.
+export const MAX_HOME_SECTIONS = 12;
 
 export function parseHomeSectionsSetting(raw, categories) {
   const categoryById = new Map(
     (categories || []).map((category) => [String(category.id), category]),
   );
-  const sections = Array.isArray(raw?.sections) ? raw.sections : [];
+  // Lista salva (mesmo vazia) é a escolha da dona: o padrão só entra quando a
+  // vitrine nunca foi salva. Antes, remover todas as faixas e salvar trazia de
+  // volta as 3 categorias + Mais vendidos + Novidades (B8).
+  if (!Array.isArray(raw?.sections)) return buildDefaultSectionsForEditor(categories);
+  const sections = raw.sections;
 
   const parsed = sections
     .map((section) => {
@@ -305,8 +324,11 @@ export function parseHomeSectionsSetting(raw, categories) {
     })
     .filter(Boolean);
 
-  if (parsed.length) return parsed;
+  return parsed;
+}
 
+/** Vitrine padrão (mesma de handlers/home-sections.js) para quem nunca salvou. */
+function buildDefaultSectionsForEditor(categories) {
   const defaults = (categories || [])
     .filter((category) => category.active !== false)
     .sort((a, b) =>

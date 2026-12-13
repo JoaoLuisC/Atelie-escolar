@@ -5,11 +5,14 @@ const {
   getSupabaseConfig,
   serviceRoleHelpers: { getTableRow, listTableRows, updateTable, upsertIntoTable },
 } = require('../lib/supabase');
-const { ensureCustomerAccountFromCheckout } = require('../lib/customer-account-provisioning');
-const { sendOrderConfirmation } = require('../lib/order-confirmation');
-const { markCartsRecovered } = require('../lib/cart-recovery');
 const { recordSecurityEvent, extractClientIp } = require('../lib/security-logger');
 const { enforceRateLimit, RATE_LIMITS } = require('../lib/rate-limit');
+const {
+  OPEN_PAYMENT_STATUS_FILTER,
+  recordDuplicatePayment,
+  recoverApprovalEffects,
+  runFirstApprovalEffects,
+} = require('../lib/order-approval');
 
 // ════════════════════════════════════════════════════════════════════
 // PARIDADE COM handlers/webhook.js — agora ESTRUTURAL, não por disciplina.
@@ -32,10 +35,14 @@ const { enforceRateLimit, RATE_LIMITS } = require('../lib/rate-limit');
 const { checkPaymentIntegrity } = require('../lib/payment-integrity');
 const { parseOrFail } = require('../validation');
 const { verifyPaymentSchema } = require('../validation/payment.schemas');
-const { ERROR_CODES, fail, guardMethod, ok } = require('../lib/http');
+const { ERROR_CODES, fail, guardMethod, ok, setCachePolicy } = require('../lib/http');
 const { createLogger } = require('../lib/logger');
 
 const log = createLogger('verify-payment');
+
+// Estados em que o pedido já não muda pelo Mercado Pago (M3): aprovado, ou
+// estornado/chargeback depois de aprovado.
+const SETTLED_PAYMENT_STATUSES = new Set(['approved', 'refunded', 'charged_back']);
 
 // A busca traz os pagamentos MAIS RECENTES primeiro, e avaliamos todos até
 // achar um que reconcilie (ver refreshApprovedOrderData). Com uma janela curta,
@@ -80,7 +87,7 @@ async function fetchApprovedPayments(orderId) {
 async function loadOrder(orderId) {
   return getTableRow('orders', {
     select:
-      'id,order_code,customer_name,customer_email,status,payment_status,total_amount,created_at,completed_at',
+      'id,order_code,customer_name,customer_email,status,payment_status,payment_id,total_amount,created_at,completed_at,first_approval_processed_at',
     filters: [{ column: 'order_code', value: orderId }],
   });
 }
@@ -96,7 +103,7 @@ async function loadOrderItems(orderInternalId) {
 
 async function loadDownloadTokens(orderInternalId) {
   return listTableRows('download_tokens', {
-    select: 'order_id,product_id,product_name,token,used,expires_at',
+    select: 'order_id,product_id,product_name,token,used,expires_at,download_count',
     filters: [{ column: 'order_id', value: orderInternalId }],
     orderBy: 'created_at',
     ascending: true,
@@ -121,7 +128,7 @@ async function loadDownloadTokens(orderInternalId) {
 //
 // Agora cada efeito tem sua própria guarda, exatamente como em handlers/webhook.js:
 // a transição é sempre TENTADA quando o pagamento reconcilia (condicionada em
-// `neq.approved`, então é idempotente e barata), os tokens são criados só se não
+// pedido em aberto, então é idempotente e barata), os tokens são criados só se não
 // houver nenhum, e o provisionamento só na primeira aprovação. É a mesma
 // disciplina que o webhook já seguia — mais uma assimetria entre as duas portas
 // que deixa de existir.
@@ -137,7 +144,8 @@ async function loadDownloadTokens(orderInternalId) {
 async function markOrderApproved(order, paymentId) {
   return updateTable(
     'orders',
-    { id: `eq.${order.id}`, payment_status: 'neq.approved' },
+    // Só sai de um estado em aberto: estornado/chargeback é final (M3).
+    { id: `eq.${order.id}`, payment_status: OPEN_PAYMENT_STATUS_FILTER },
     {
       payment_status: 'approved',
       status: 'completed',
@@ -207,9 +215,10 @@ async function createTokensForOrder(order, items) {
 // em log segue queimado, porque a linha passa a ter OUTRO token.
 //
 // O teto por item é o que impede o par order_code + e-mail de virar link
-// permanente de distribuição. Conta em `download_logs`, que é best-effort (ver
-// handlers/download.js) — então o teto é frouxo para cima, nunca para baixo:
-// uma linha de log perdida dá ao comprador um download a mais, não a menos.
+// permanente de distribuição. Conta o MAIOR entre `download_tokens.download_count`
+// (somado pelo handlers/download.js a cada entrega e nunca zerado) e as linhas
+// de `download_logs`. Antes contava só os logs, que são best-effort e somem
+// depois de 12 meses (purge_old_logs): o teto virava "5 a cada 12 meses" (B34).
 // ════════════════════════════════════════════════════════════════════
 const MAX_DOWNLOADS_PER_ITEM = 5;
 const TOKEN_TTL_MS = 72 * 60 * 60 * 1000;
@@ -219,7 +228,7 @@ function isTokenSpent(row, now) {
   return Boolean(row.expires_at) && new Date(row.expires_at).getTime() < now;
 }
 
-async function countDownloadsByProduct(orderInternalId) {
+async function countDownloadsByProduct(orderInternalId, tokenRows = []) {
   const logs = await listTableRows('download_logs', {
     select: 'product_id',
     filters: [{ column: 'order_id', value: orderInternalId }],
@@ -229,6 +238,10 @@ async function countDownloadsByProduct(orderInternalId) {
     const key = String(entry.product_id);
     counts.set(key, (counts.get(key) || 0) + 1);
   }
+  for (const row of tokenRows) {
+    const key = String(row.product_id);
+    counts.set(key, Math.max(counts.get(key) || 0, Number(row.download_count) || 0));
+  }
   return counts;
 }
 
@@ -237,7 +250,7 @@ async function reissueSpentTokens(order, rows) {
   const spent = rows.filter((row) => isTokenSpent(row, now));
   if (!spent.length) return rows;
 
-  const downloads = await countDownloadsByProduct(order.id);
+  const downloads = await countDownloadsByProduct(order.id, rows);
   const reissuable = spent.filter(
     (row) => (downloads.get(String(row.product_id)) || 0) < MAX_DOWNLOADS_PER_ITEM,
   );
@@ -245,6 +258,10 @@ async function reissueSpentTokens(order, rows) {
 
   // Condicionado no token ANTIGO: dois "Atualizar" simultâneos não geram dois
   // links válidos — o segundo UPDATE não acha mais a linha e afeta 0 linhas.
+  //
+  // `first_used_at` e `download_count` NÃO entram aqui (M6): são a prova de
+  // download que a devolução usa. Zerar `used_at` junto com o link antigo
+  // apagava essa prova.
   await Promise.all(
     reissuable.map((row) =>
       updateTable(
@@ -287,7 +304,13 @@ function mapOrderItems(rows) {
 }
 
 async function refreshApprovedOrderData(order, orderId, req) {
-  if (order.payment_status === 'approved' || order.status === 'completed') {
+  // Estornado/chargeback também é final (M3): um pagamento aprovado achado na
+  // busca não pode reaprovar o pedido devolvido.
+  if (
+    SETTLED_PAYMENT_STATUSES.has(order.payment_status) ||
+    order.status === 'completed' ||
+    order.status === 'refunded'
+  ) {
     return order;
   }
 
@@ -367,6 +390,19 @@ async function refreshApprovedOrderData(order, orderId, req) {
     const transitioned = await markOrderApproved(order, approvedPayment.id);
     const isFirstApproval = Array.isArray(transitioned) && transitioned.length > 0;
 
+    // Mais de um pagamento aprovado que reconcilia = a cliente pagou duas vezes
+    // (M2). Só quem fez a transição avisa, para não repetir o alerta a cada
+    // poll. Nada é estornado aqui: a loja confere e devolve pelo painel do MP.
+    const reconciledAll = evaluated.filter((entry) => entry.integrity.ok);
+    if (isFirstApproval && reconciledAll.length > 1) {
+      await recordDuplicatePayment({
+        req,
+        order,
+        paymentIds: reconciledAll.map((entry) => entry.payment.id),
+        source: 'verify-payment',
+      });
+    }
+
     // 2. TOKENS — só cria se ainda não houver nenhum (o webhook ou outro poll
     //    pode ter vencido a corrida). Emitir de novo seria credencial extra.
     const orderItems = await loadOrderItems(order.id);
@@ -375,29 +411,21 @@ async function refreshApprovedOrderData(order, orderId, req) {
       ? existingTokens
       : await createTokensForOrder(order, orderItems);
 
-    // 3. PROVISIONAMENTO — só na primeira aprovação, igual ao webhook. Antes
-    //    era disparado sempre que os tokens fossem criados, o que é condição
-    //    diferente: numa corrida em que o webhook aprovou e este poll criou os
-    //    tokens, o comprador recebia o convite de senha duas vezes.
+    // 3. EFEITOS DA PRIMEIRA APROVAÇÃO — só para quem fez a transição, igual ao
+    //    webhook (conta, e-mail, carrinho, evento). Antes eram disparados sempre
+    //    que os tokens fossem criados, o que é condição diferente: numa corrida
+    //    em que o webhook aprovou e este poll criou os tokens, o comprador
+    //    recebia o convite de senha duas vezes. Se esta requisição cair no meio,
+    //    a marca `first_approval_processed_at` fica vazia e o próximo poll ou
+    //    webhook refaz (M5, lib/order-approval.js).
     if (isFirstApproval) {
-      let provision = null;
-      try {
-        provision = await ensureCustomerAccountFromCheckout({
-          email: order.customer_email,
-          name: order.customer_name,
-        });
-      } catch (provisionErr) {
-        log.error('falha_ao_provisionar_conta_de_cliente', { reason: provisionErr.message });
-      }
-
-      // Confirmação do pedido: mesma porta do webhook, para
-      // quem foi aprovado pelo polling sem o webhook chegar. Best-effort.
-      await sendOrderConfirmation({
+      await runFirstApprovalEffects({
         order,
+        paymentId: approvedPayment.id,
+        paymentMethod: approvedPayment.payment_method_id,
         items: orderItems,
-        isNewAccount: provision?.created === true,
+        source: 'verify-payment',
       });
-      await markCartsRecovered(order.customer_email);
     }
 
     // A resposta reflete o que foi PERSISTIDO. Quando o UPDATE afetou a linha,
@@ -442,6 +470,10 @@ module.exports = async function verifyPaymentHandler(req, res) {
   // links antigos apontando para a forma com query string. DEPRECIADO — ver
   // readVerifyPayload(). Novos clientes devem usar POST com { orderId, email }.
   if (guardMethod(req, res, ['GET', 'POST'])) return;
+
+  // B3: a resposta carrega e-mail, nome e tokens de download — nenhum cache
+  // (navegador, proxy ou CDN) pode guardar, nem as respostas de erro.
+  setCachePolicy(res, 'sensitive');
 
   try {
     // P1-3: o limiter de 60/min por IP só existia no Express de dev
@@ -504,7 +536,32 @@ module.exports = async function verifyPaymentHandler(req, res) {
     }
 
     const orderData = await refreshApprovedOrderData(order, orderId, req);
-    const tokenRows = orderData.downloadTokenRows || (await loadDownloadTokens(order.id));
+    let tokenRows = orderData.downloadTokenRows || (await loadDownloadTokens(order.id));
+    let loadedItems = orderData.orderItems || null;
+
+    // Pedido que JÁ estava aprovado quando chegamos (M5): se a porta que aprovou
+    // caiu depois do UPDATE, ficaram faltando os tokens e/ou os efeitos da
+    // aprovação. Os tokens saem aqui (a cliente está na tela esperando o link);
+    // os efeitos, só se a aprovação for velha o bastante para a outra
+    // requisição já ter morrido. Falha aqui não derruba a resposta.
+    if (orderData.payment_status === 'approved' && !orderData.downloadTokenRows) {
+      try {
+        if (!tokenRows.length) {
+          loadedItems = loadedItems || (await loadOrderItems(order.id));
+          tokenRows = await createTokensForOrder(order, loadedItems);
+        }
+        await recoverApprovalEffects({
+          order: orderData,
+          ...(loadedItems ? { items: loadedItems } : {}),
+          source: 'verify-payment',
+        });
+      } catch (recoveryErr) {
+        log.error('falha_ao_recuperar_aprovacao', {
+          reason: recoveryErr?.message || String(recoveryErr),
+        });
+      }
+    }
+
     const downloadTokens = mapTokenRows(
       orderData.payment_status === 'approved'
         ? await reissueSpentTokens(order, tokenRows)
@@ -513,7 +570,7 @@ module.exports = async function verifyPaymentHandler(req, res) {
 
     // Reaproveita os itens já carregados no refresh (quando houve); só recarrega
     // se a chamada não passou pelo caminho que os buscou.
-    const items = orderData.orderItems || (await loadOrderItems(order.id));
+    const items = loadedItems || (await loadOrderItems(order.id));
 
     return ok(res, {
       success: true,

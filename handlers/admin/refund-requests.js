@@ -68,8 +68,9 @@ module.exports = createAdminResourceHandler({
         };
       }
       const { id, status, response } = parsed.data;
+      // status e admin_response também: são o "antes" da auditoria (achado B4).
       const request = await getTableRow('refund_requests', {
-        select: 'id,order_id',
+        select: 'id,order_id,status,admin_response',
         filters: [{ column: 'id', value: id }],
       });
       if (!request)
@@ -89,15 +90,12 @@ module.exports = createAdminResourceHandler({
         return {
           error: { status: 403, code: ERROR_CODES.FORBIDDEN, message: 'Sem acesso a este pedido.' },
         };
+      const changes = { status, admin_response: response };
       try {
         await updateTable(
           'refund_requests',
           { id: `eq.${id}` },
-          {
-            status,
-            admin_response: response,
-            updated_at: new Date().toISOString(),
-          },
+          { ...changes, updated_at: new Date().toISOString() },
         );
       } catch (error) {
         if (error?.details?.code === UNIQUE_VIOLATION) {
@@ -112,7 +110,8 @@ module.exports = createAdminResourceHandler({
         }
         throw error;
       }
-      return { status: 200, body: {} };
+      // A resposta à cliente vai para a trilha só como tamanho (achado M21).
+      return { status: 200, body: {}, audit: { before: request, after: changes } };
     },
   },
 });

@@ -74,7 +74,11 @@ async function createCategory(body) {
   }
 
   const [created] = await insertIntoTable('categories', payload);
-  return { status: 201, body: { id: String(created.id) } };
+  return {
+    status: 201,
+    body: { id: String(created.id) },
+    audit: { before: null, after: payload },
+  };
 }
 
 function categoryConflict() {
@@ -147,15 +151,17 @@ async function updateCategory(body) {
     if (isUniqueViolation(error)) return categoryConflict();
     throw error;
   }
-  return { status: 200, body: {} };
+  return { status: 200, body: {}, audit: { before: existing, after: row } };
 }
 
 async function deleteCategory(rawId) {
   const parsed = parse(uuidId, rawId);
   if (!parsed.ok) return invalid('id é obrigatório.');
 
-  await deleteFromTable('categories', { id: `eq.${parsed.data}` });
-  return { status: 200, body: {} };
+  // O DELETE já devolve a linha apagada: é ela o "antes" da auditoria (B4).
+  const deleted = await deleteFromTable('categories', { id: `eq.${parsed.data}` });
+  const before = Array.isArray(deleted) ? deleted[0] || null : null;
+  return { status: 200, body: {}, audit: { before, after: null } };
 }
 
 module.exports = createAdminResourceHandler({

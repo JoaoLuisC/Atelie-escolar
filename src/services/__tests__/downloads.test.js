@@ -48,6 +48,11 @@ describe('fetchOrderStatus', () => {
     await fetchOrderStatus({ orderId: 'ORD-1', email: 'a@b.com', signal: controller.signal });
     expect(globalThis.fetch.mock.calls[0][1].signal).toBeDefined();
   });
+
+  it('a resposta leva tokens de download: nunca do cache do navegador (B3)', async () => {
+    await fetchOrderStatus({ orderId: 'ORD-1', email: 'a@b.com' });
+    expect(globalThis.fetch.mock.calls[0][1].cache).toBe('no-store');
+  });
 });
 
 describe('fetchMyOrders', () => {
@@ -90,6 +95,12 @@ describe('fetchMyOrders', () => {
     globalThis.fetch = vi.fn(async () => resposta({ success: true, orders: [] }));
     await fetchMyOrders();
     expect(globalThis.fetch.mock.calls[0][1].credentials).toBe('include');
+  });
+
+  it('a lista leva tokens de download: nunca do cache do navegador (B3)', async () => {
+    globalThis.fetch = vi.fn(async () => resposta({ success: true, orders: [] }));
+    await fetchMyOrders();
+    expect(globalThis.fetch.mock.calls[0][1].cache).toBe('no-store');
   });
 
   it('resposta sem `orders` vira lista vazia', async () => {

@@ -1,8 +1,10 @@
 const crypto = require('node:crypto');
 const {
   getSupabaseConfig,
+  supabaseRequest,
   serviceRoleHelpers: { deleteFromTable, getTableRow, listTableRows, updateTable },
 } = require('../lib/supabase');
+const { getStoreOwnerId, sameUserId } = require('../lib/store-owner');
 const {
   getCustomerSessionFromRequest,
   clearCustomerSessionCookie,
@@ -41,12 +43,14 @@ function respond(res, result) {
 //
 // A exclusão, NESTA ORDEM (a ordem é o controle de segurança — ver
 // executeDeletion): resolve a identidade autoritativa em auth.users pelo uid
-// → adota os pedidos ÓRFÃOS daquele e-mail (checkout de convidado; só órfãos,
-// nunca pedido já vinculado a outro uid) → resolve os pedidos do titular
-// EXCLUSIVAMENTE por customer_id = uid → anonimiza o PII em orders
-// endereçando por id (falha aqui aborta tudo) → apaga download_tokens desses
-// pedidos → só então deleta o usuário em auth.users (cascateia profiles +
-// user_products e zera orders.customer_id — ver supabase/schema.sql) → marca
+// → confere no banco se a conta pode sair (admin, dona da loja e professora
+// com produtos não podem) → adota os pedidos ÓRFÃOS daquele e-mail (checkout
+// de convidado; só órfãos, nunca pedido já vinculado a outro uid) → resolve
+// os pedidos do titular EXCLUSIVAMENTE por customer_id = uid → anonimiza o
+// PII em orders endereçando por id (falha aqui aborta tudo) → apaga
+// download_tokens desses pedidos → só então deleta o usuário em auth.users
+// (cascateia profiles + user_products e zera orders.customer_id — ver
+// supabase/schema.sql) → tira o e-mail das listas dos cupons → marca
 // unsubscribe na newsletter → registra security_events 'account_self_deleted'.
 //
 // POR QUE customer_id E NÃO customer_email (achado P1-1): a wave1
@@ -238,6 +242,72 @@ async function resolveAuthIdentity(admin, uid) {
 // criou conta (pedidos órfãos), quem registrar o e-mail dela adota — e aqui,
 // destrói — esses órfãos. Não existe prova de posse melhor na camada de
 // aplicação para um pedido feito sem conta; o fecho é "Confirm email = ON".
+const ADMIN_ACCOUNT_BLOCKED = Object.freeze({
+  status: 403,
+  code: ERROR_CODES.FORBIDDEN,
+  message: 'Contas de administração não podem ser excluídas pela loja.',
+});
+
+const STORE_OWNER_BLOCKED = Object.freeze({
+  status: 409,
+  code: ERROR_CODES.CONFLICT,
+  message:
+    'Sua conta administra a loja e não pode ser excluída por aqui. Fale com o administrador da plataforma para escolher outra pessoa antes.',
+});
+
+const SELLER_PRODUCTS_BLOCKED = Object.freeze({
+  status: 409,
+  code: ERROR_CODES.CONFLICT,
+  message:
+    'Sua conta tem materiais cadastrados na loja. Fale com o administrador para passar seus produtos para outra pessoa antes de excluir a conta.',
+});
+
+/**
+ * O que impede esta conta de ser excluída pela loja, ou null (M23 da revisão
+ * de 12/12). Lido do BANCO, não do cookie: o papel no cookie é uma cópia do
+ * login, e a sessão de cliente de uma professora nem sempre o carrega.
+ *
+ * Sem isto, a exclusão de uma professora com produtos anonimizava pedidos e
+ * apagava tokens, carrinhos e analytics e SÓ ENTÃO batia no RESTRICT de
+ * products.seller_id: 500, conta intacta, e cada nova tentativa repetia o
+ * estrago. E a dona sem produto era excluída deixando settings.storeOwner
+ * apontando para um uid apagado.
+ *
+ * Erro de leitura LANÇA: numa operação irreversível, "não consegui conferir"
+ * não pode virar "pode apagar".
+ */
+async function findDeletionBlocker(uid) {
+  const profile = await getTableRow('profiles', {
+    select: 'role',
+    filters: [{ column: 'id', value: uid }],
+  });
+  if (['admin', 'master'].includes(String(profile?.role || '').toLowerCase())) {
+    return ADMIN_ACCOUNT_BLOCKED;
+  }
+  if (sameUserId(await getStoreOwnerId(), uid)) return STORE_OWNER_BLOCKED;
+  const product = await getTableRow('products', {
+    select: 'id',
+    filters: [{ column: 'seller_id', value: uid }],
+  });
+  return product ? SELLER_PRODUCTS_BLOCKED : null;
+}
+
+/**
+ * Tira o e-mail da titular das listas "Pessoas específicas" dos cupons (M21).
+ * Best-effort: a conta já foi excluída quando isto roda.
+ */
+async function forgetEmailInCoupons(email) {
+  try {
+    await supabaseRequest('rpc/remove_email_from_coupons', {
+      method: 'POST',
+      useServiceRole: true,
+      body: JSON.stringify({ p_email: email }),
+    });
+  } catch (err) {
+    log.warn('limpeza_de_cupons_falhou', { reason: err.message });
+  }
+}
+
 async function adoptOrphanGuestOrders(uid, email) {
   const adopted = await updateTable(
     'orders',
@@ -317,6 +387,23 @@ async function executeDeletion({ uid, email, req, res }) {
         status: 400,
         code: ERROR_CODES.VALIDATION_FAILED,
         message: 'Link inválido ou expirado. Solicite a exclusão novamente.',
+      },
+    };
+  }
+
+  // 0b. Conta que não pode sair por aqui (admin, dona da loja, professora com
+  //     produtos): recusa ANTES da primeira escrita (M23). O passo 1 já
+  //     conferiu, mas algo pode ter mudado até o clique no link.
+  try {
+    const blocker = await findDeletionBlocker(uid);
+    if (blocker) return { error: { ...blocker } };
+  } catch (err) {
+    log.error('falha_ao_conferir_bloqueios', { reason: err.message });
+    return {
+      error: {
+        status: 500,
+        code: ERROR_CODES.INTERNAL_ERROR,
+        message: 'Não foi possível excluir a conta. Tente novamente.',
       },
     };
   }
@@ -436,6 +523,11 @@ async function executeDeletion({ uid, email, req, res }) {
   const { error: deleteUserError } = await admin.auth.admin.deleteUser(uid);
   if (deleteUserError && !/not\s*found/i.test(String(deleteUserError.message || ''))) {
     log.error('delete_user_falhou', { reason: deleteUserError.message });
+    // O GoTrue devolve só "Database error deleting user" quando uma FK
+    // RESTRICT barra o delete (products.seller_id): produto criado depois da
+    // conferência do passo 0b. Reconfere para dizer o motivo de verdade.
+    const blocker = await findDeletionBlocker(uid).catch(() => null);
+    if (blocker) return { error: { ...blocker } };
     return {
       error: {
         status: 500,
@@ -444,6 +536,9 @@ async function executeDeletion({ uid, email, req, res }) {
       },
     };
   }
+
+  // 4b. O e-mail também sai das listas "Pessoas específicas" dos cupons (M21).
+  await forgetEmailInCoupons(normalizedEmail);
 
   // 5. Newsletter e log de envios: o e-mail do titular não fica em nenhuma
   //    tabela (best-effort). Antes só marcava unsubscribed_at e o endereço
@@ -553,12 +648,12 @@ module.exports = async function meDeleteAccountHandler(req, res) {
     // por aqui trancaria o painel (com um admin só, sem volta pela interface).
     // A tela já esconde o botão; esta é a guarda de verdade.
     if (['admin', 'master'].includes(String(user.role || '').toLowerCase())) {
-      return fail(res, {
-        status: 403,
-        code: ERROR_CODES.FORBIDDEN,
-        message: 'Contas de administração não podem ser excluídas pela loja.',
-      });
+      return fail(res, { ...ADMIN_ACCOUNT_BLOCKED });
     }
+    // O papel do cookie é uma cópia do login; o banco decide (M23). Recusar
+    // aqui evita mandar um link que só falharia no clique.
+    const blocker = await findDeletionBlocker(user.uid);
+    if (blocker) return fail(res, { ...blocker });
     const result = await requestDeletion(user);
     return respond(res, result);
   } catch (error) {

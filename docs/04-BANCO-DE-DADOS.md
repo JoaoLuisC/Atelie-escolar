@@ -7,7 +7,7 @@
 
 - **Engine:** Postgres gerenciado pelo Supabase; local usa Postgres 17 (`supabase/config.toml`).
 - **Schemas:** `public` (app), `auth` (Supabase Auth), `storage` (Supabase Storage).
-- **RLS ligada nas 20 tabelas do app.** O backend usa a `service_role` (ignora RLS); o navegador
+- **RLS ligada nas 21 tabelas do app.** O backend usa a `service_role` (ignora RLS); o navegador
   usa só a chave `anon`, que respeita as policies.
 - **Extensões:** `pgcrypto` (`gen_random_uuid`), `unaccent` (slug), `pg_cron` (limpezas agendadas).
 
@@ -16,13 +16,13 @@ Arquivos:
 | Arquivo                                                                 | Papel                                                                                                                                                           |
 | ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [`supabase/schema.sql`](../supabase/schema.sql)                         | DDL base de 14 tabelas. Rode primeiro em projeto novo: as migrations assumem que elas existem                                                                   |
-| [`supabase/migrations/`](../supabase/migrations/)                       | 30 migrations versionadas (lista abaixo). Criam as outras 6 tabelas, as funções, os jobs, o `products.seller_id` e a visibilidade dos buckets                   |
+| [`supabase/migrations/`](../supabase/migrations/)                       | 44 migrations versionadas (lista abaixo). Criam as outras 7 tabelas, as funções, os jobs, o `products.seller_id` e a visibilidade dos buckets                   |
 | [`supabase/security-hardening.sql`](../supabase/security-hardening.sql) | Espelho, fora da sequência, do baseline de RLS/policies/grants da migration `20260702000000`                                                                    |
 | [`supabase/seed-sample-data.sql`](../supabase/seed-sample-data.sql)     | Dados de exemplo idempotentes (categorias e produtos com imagens placeholder)                                                                                   |
 | [`supabase/config.toml`](../supabase/config.toml)                       | Configuração do Supabase CLI/local                                                                                                                              |
 | `scripts/check-rls.js` / `scripts/check-schema-drift.js`                | Conferem o banco no ar: o primeiro, pela chave `anon`, quem consegue ler o quê; o segundo, pela CLI, se funções, triggers, policies e grants prometidos existem |
 
-## Tabelas (20)
+## Tabelas (21)
 
 ### `categories`
 
@@ -52,7 +52,7 @@ Catálogo. Leitura pública das linhas com `active = true`, mas só das colunas 
 | `name`                      | text                   |                                                                                                                                           |
 | `slug`                      | text uniq              | Gerado do nome pelo trigger `products_ensure_slug` quando vazio                                                                           |
 | `category_id`               | uuid FK → `categories` | ON DELETE SET NULL                                                                                                                        |
-| `seller_id`                 | uuid FK → `profiles`   | Professor(a) dono(a) do produto. ON DELETE RESTRICT, índice `products_seller_id_idx`. Nullable: NULL = produto legado ainda não atribuído |
+| `seller_id`                 | uuid FK → `profiles`   | Professor(a) dono(a) do produto. ON DELETE RESTRICT, índice `products_seller_id_idx`. NULL = produto sem dono, até rodar `20261213040000` |
 | `description`               | text                   |                                                                                                                                           |
 | `price` / `original_price`  | numeric(12,2)          | Preço atual / preço "de" (opcional)                                                                                                       |
 | `image_url`                 | text                   | Imagem principal                                                                                                                          |
@@ -82,6 +82,7 @@ Pedidos. O cliente logado lê os próprios (`customer_id = auth.uid()`); o resto
 | `customer_name` / `customer_cpf` / `customer_phone`                         | text                            | CPF e telefone opcionais                                                                                                                 |
 | `total_amount` / `discount_amount`                                          | numeric(12,2)                   |                                                                                                                                          |
 | `coupon_code`                                                               | text nullable                   |                                                                                                                                          |
+| `coupon_id`                                                                 | bigint FK → `coupons` nullable  | ON DELETE RESTRICT. É por ele que devolução e recontagem acham o cupom                                                                   |
 | `coupon_released_at`                                                        | timestamptz nullable            | Quando o uso reservado do cupom foi devolvido (pedido não pago). NULL = uso ainda contado                                                |
 | `coupon_customer_key`                                                       | text nullable                   | Chave do cliente no uso individual do cupom (`user:<uuid>`); devolvida junto com o uso global                                            |
 | `download_terms_accepted_at`                                                | timestamptz                     | Data e hora do aceite da caixa de ciência do checkout (Termos, seção 7). Obrigatório em pedido novo; `null` em pedidos antigos           |
@@ -91,6 +92,7 @@ Pedidos. O cliente logado lê os próprios (`customer_id = auth.uid()`); o resto
 | `payment_id` / `preference_id`                                              | text                            | IDs no Mercado Pago                                                                                                                      |
 | `attribution_data`                                                          | jsonb                           | UTM, referrer, sessão (sanitizado)                                                                                                       |
 | `created_at` / `updated_at` / `completed_at`                                | timestamptz                     | `completed_at` na aprovação                                                                                                              |
+| `first_approval_processed_at`                                               | timestamptz nullable            | Conta, e-mail e evento da 1ª aprovação concluídos. Aprovado sem ela = refazer (`lib/order-approval.js`)                                  |
 | `mercadopago_preference_id` / `mercadopago_payment_id` / `mercadopago_data` | text / text / jsonb             | Legado, sem uso                                                                                                                          |
 | `download_tokens` / `metadata`                                              | jsonb                           | Legado, sem uso (os tokens vivem na tabela `download_tokens`)                                                                            |
 
@@ -102,7 +104,8 @@ Pedidos. O cliente logado lê os próprios (`customer_id = auth.uid()`); o resto
 | `order_id`                   | uuid FK → `orders`   | ON DELETE CASCADE                             |
 | `product_id`                 | uuid FK → `products` | ON DELETE RESTRICT (produto vendido não some) |
 | `product_name`, `unit_price` | text, numeric(12,2)  | Retrato do momento da compra                  |
-| `quantity`, `total_price`    | int, numeric(12,2)   |                                               |
+| `quantity`, `total_price`    | int, numeric(12,2)   | Preço de tabela, sem o desconto               |
+| `charged_total`              | numeric(12,2)        | Cobrado (desconto rateado); NULL = antigo     |
 | `created_at`                 | timestamptz          |                                               |
 
 ### `profiles`
@@ -148,6 +151,9 @@ Tokens de download. Só backend.
 | `expires_at`   | timestamptz          | 72h a partir da emissão ou reemissão                                                                                 |
 | `created_at`   | timestamptz          |                                                                                                                      |
 
+Também `first_used_at` (timestamptz, 1º download) e `download_count` (int, downloads entregues): a
+reemissão do link não apaga nenhum dos dois. Servem de teto de 5 por item e de prova na devolução.
+
 ### `download_logs`
 
 Registro de cada download. Retenção de 12 meses.
@@ -172,7 +178,7 @@ Eventos do funil. Sem policies: o front posta em `/api/track-event`, que confere
 | `session_id`              | text               | UUID do navegador                                                                                                                                                                          |
 | `customer_email`          | text nullable      | Legado: nada grava mais; zerado na exclusão de conta                                                                                                                                       |
 | `order_id` / `product_id` | uuid FK nullable   | ON DELETE SET NULL                                                                                                                                                                         |
-| `properties`              | jsonb              | UTM, referrer, valor (sem PII)                                                                                                                                                             |
+| `properties`              | jsonb              | UTM, referrer, valor (sem PII). O código descarta evento acima de 4 KB; CHECK de 8 KB no banco (`not valid`)                                                                               |
 | `source`                  | text               | `web` \| `server` \| `webhook`                                                                                                                                                             |
 | `created_at`              | timestamptz        |                                                                                                                                                                                            |
 
@@ -196,13 +202,13 @@ Só backend. CRUD na aba Cupons do painel; validação em `/api/validate-coupon`
 | Coluna                       | Tipo                   | Notas                                                                                                                                          |
 | ---------------------------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | `id`                         | bigint identity PK     |                                                                                                                                                |
-| `code`                       | text uniq              | Comparado sem diferenciar maiúsculas                                                                                                           |
+| `code`                       | text uniq              | Comparado sem diferenciar maiúsculas. Não muda depois do primeiro pedido (trigger `coupons_lock_code_after_use`)                               |
 | `discount_type`              | text                   | `percent` \| `fixed` (CHECK)                                                                                                                   |
 | `discount_value`             | numeric(12,2)          | 15 = 15% ou R$ 15 (CHECK > 0)                                                                                                                  |
 | `valid_from` / `valid_until` | timestamptz nullable   |                                                                                                                                                |
 | `max_uses`                   | int nullable           | NULL = ilimitado                                                                                                                               |
 | `used_count`                 | int                    | Reservado no checkout (`increment_coupon_usage`), devolvido se o checkout falha (`release_coupon_reservation`) ou após 2h sem pagamento (cron) |
-| `max_uses_per_customer`      | int nullable           | Limite por cliente (CHECK > 0); NULL = sem limite. Contado em `coupon_customer_usage`                                                          |
+| `max_uses_per_customer`      | int nullable           | Limite por cliente (CHECK > 0); NULL = sem limite (em `new_customers`, 1). Contado em `coupon_customer_usage`                                  |
 | `audience`                   | text                   | Público (CHECK, default `all`): `all` \| `customers` \| `new_customers` \| `returning_customers` \| `emails` \| `purchase_milestone`           |
 | `eligible_emails`            | text[]                 | E-mails aceitos quando `audience = 'emails'` (até 500, em minúsculas)                                                                          |
 | `purchases_required`         | int nullable           | Em `purchase_milestone`: a cada N compras aprovadas o cliente ganha um uso (CHECK > 0)                                                         |
@@ -248,7 +254,7 @@ e-mail. Só backend. Retenção de 90 dias.
 | Coluna                      | Tipo                 | Notas                                                                                                          |
 | --------------------------- | -------------------- | -------------------------------------------------------------------------------------------------------------- |
 | `id`                        | bigint identity PK   |                                                                                                                |
-| `email`                     | text                 | UNIQUE `(lower(email), coalesce(session_id, ''))`                                                              |
+| `email`                     | text                 | UNIQUE `(lower(email), coalesce(session_id, ''))` só entre os não recuperados                                  |
 | `session_id`                | text nullable        |                                                                                                                |
 | `items`, `total_amount`     | jsonb, numeric(12,2) | Retrato do carrinho                                                                                            |
 | `attribution_data`          | jsonb                |                                                                                                                |
@@ -287,12 +293,19 @@ Idempotência dos e-mails automáticos. Só backend. Retenção de 90 dias.
 | `sent_at`    | timestamptz nullable |                                                                                            |
 | `created_at` | timestamptz          |                                                                                            |
 
+### `email_suppressions`
+
+Lista permanente de quem saiu da newsletter: só o sha256 do e-mail normalizado (`email_hash`, PK),
+`reason` e `created_at`. Gravada pelo descadastro (handler e trigger em `email_subscribers`) e pela
+purga dos descadastrados, que apaga o e-mail mas mantém o hash. `lib/email-sender.js` consulta antes
+de todo e-mail de marketing e não envia se a consulta falhar. Sai da lista quem confirma de novo
+pelo link de dupla confirmação. Só backend.
+
 ### `admin_audit_log`
 
 Trilha de escrita do painel. **Só INSERT**: UPDATE, DELETE e TRUNCATE são bloqueados por REVOKE e
-por trigger, inclusive para `service_role`. **Permanente** — não entra em `purge_old_logs()`
-(migration `20261104000000`: a purga de 18 meses abortaria no trigger e levaria junto a retenção
-dos outros logs).
+por trigger, inclusive para `service_role`. Retenção de 18 meses: a única exceção do trigger é o
+DELETE feito por `purge_old_admin_audit_log()` (migration `20261213030003`).
 
 | Coluna             | Tipo               | Notas                                                                                                                                 |
 | ------------------ | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
@@ -301,7 +314,7 @@ dos outros logs).
 | `action`           | text               | `create` \| `update` \| `patch` \| `delete` e ações nomeadas (`assign_seller`, `set_store_owner`, `change_password`, `change_email`…) |
 | `target_type`      | text               | `product`, `category`, `coupon`, `order`, `user`, `profile`, `setting`, `storage_object`, `analytics_events`…                         |
 | `target_id`        | text nullable      |                                                                                                                                       |
-| `before` / `after` | jsonb              | Retratos; campos sensíveis de settings são redigidos                                                                                  |
+| `before` / `after` | jsonb              | Só os campos que mudaram; segredos, telefone e CPF redigidos, e-mails em hash curto, listas de e-mails e respostas viram contagem     |
 | `ip`               | text nullable      |                                                                                                                                       |
 | `created_at`       | timestamptz        |                                                                                                                                       |
 
@@ -350,9 +363,9 @@ orders     (1) ─── (0..n) download_tokens, download_logs, user_products, r
 coupons    (1) ─── (0..n) coupon_customer_usage [CASCADE]
 ```
 
-`coupons`, `abandoned_carts`, `email_subscribers`, `email_sent_log`, `admin_audit_log`,
-`security_events`, `page_views`, `settings` e `rate_limit_hit` não têm FK. `analytics_events` tem
-FKs opcionais para `orders`/`products` (SET NULL).
+`coupons`, `abandoned_carts`, `email_subscribers`, `email_sent_log`, `email_suppressions`,
+`admin_audit_log`, `security_events`, `page_views`, `settings` e `rate_limit_hit` não têm FK.
+`analytics_events` tem FKs opcionais para `orders`/`products` (SET NULL).
 
 ## RLS — resumo
 
@@ -364,6 +377,7 @@ FKs opcionais para `orders`/`products` (SET NULL).
 | `profiles`                                                                                                                                                                                                                             | auth, só a própria linha            | auth (própria linha, colunas privilegiadas travadas) + service_role |
 | `user_products`                                                                                                                                                                                                                        | auth, só as próprias                | service_role                                                        |
 | `download_tokens`, `download_logs`, `analytics_events`, `security_events`, `page_views`, `coupons`, `coupon_customer_usage`, `refund_requests`, `abandoned_carts`, `email_subscribers`, `email_sent_log`, `settings`, `rate_limit_hit` | nenhuma (sem policy)                | service_role                                                        |
+| `email_suppressions`                                                                                                                                                                                                                   | nenhuma (sem policy)                | service_role                                                        |
 | `admin_audit_log`                                                                                                                                                                                                                      | nenhuma                             | service_role, só INSERT                                             |
 
 Tabela sem policy é intencional: só o backend acessa, e o Security Advisor a lista como INFO
@@ -383,31 +397,34 @@ Toda função `SECURITY DEFINER` tem `set search_path = public, pg_temp` e `EXEC
 | `profiles_guard_privileged_cols`                                   | `profiles` BEFORE UPDATE                 | Preserva `id`/`email`/`role`/`provider` se quem grava não é `service_role`/`postgres`/`supabase_admin`                                                                                 |
 | `<tabela>_set_updated_at` (`set_updated_at`)                       | 8 tabelas, BEFORE UPDATE                 | `categories`, `products`, `orders`, `profiles`, `settings`, `coupons`, `abandoned_carts`, `email_subscribers`                                                                          |
 | `products_ensure_slug_*` (`products_ensure_slug` + `slugify`)      | `products` BEFORE INSERT/UPDATE          | Gera slug do nome (minúsculas, sem acento) quando vazio; sufixo numérico se repetir                                                                                                    |
-| `orders_reclaim_coupon_on_approval` (`reclaim_coupon_on_approval`) | `orders` BEFORE UPDATE OF payment_status | Pedido com cupom já devolvido que vira `approved` volta a contar o uso (Pix pago tarde), inclusive o individual (limite por cliente e meta de compras). Ignora `max_uses` de propósito |
-| `admin_audit_log_*` (`prevent_admin_audit_mutation`)               | `admin_audit_log` UPDATE/DELETE          | `raise exception`: trilha imutável                                                                                                                                                     |
+| `orders_reclaim_coupon_on_approval` (`reclaim_coupon_on_approval`) | `orders` BEFORE UPDATE OF payment_status | Pedido com cupom já devolvido que vira `approved` volta a contar o uso (Pix pago tarde), inclusive o individual (limite por cliente e meta de compras). Se passa do teto, grava evento |
+| `coupons_lock_code_after_use` (definer)                            | `coupons` BEFORE UPDATE OF code          | Recusa trocar o código de cupom já usado em pedido (`coupon_id` ou `coupon_code`)                                                                                                      |
+| `admin_audit_log_*` (`prevent_admin_audit_mutation`)               | `admin_audit_log` UPDATE/DELETE          | `raise exception`: trilha imutável. Exceção: DELETE de linha com mais de 18 meses feito por `purge_old_admin_audit_log()`                                                              |
+| `email_subscribers_record_suppression`                             | `email_subscribers` AFTER INSERT/UPDATE  | Quando `unsubscribed_at` é preenchido, `record_email_suppression()` grava o hash do e-mail em `email_suppressions`                                                                     |
 
 ### Funções chamadas pelo backend ou pelo cron
 
 | Função                                   | O que faz                                                                                                                                                                                                                                    | Agendamento (`pg_cron`)                             |
 | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
-| `purge_old_logs()`                       | Apaga `download_logs` > 12 meses, `security_events` e `page_views` > 6 meses (`admin_audit_log` é permanente)                                                                                                                                | `purge_old_logs_daily`, `0 3 * * *`                 |
+| `purge_old_logs()`                       | Apaga `download_logs` > 12 meses, `security_events` e `page_views` > 6 meses (`admin_audit_log` tem purga própria)                                                                                                                           | `purge_old_logs_daily`, `0 3 * * *`                 |
+| `purge_old_admin_audit_log()`            | `admin_audit_log` > 18 meses                                                                                                                                                                                                                 | `purge-admin-audit-log-monthly`, `40 3 1 * *`       |
 | `cleanup_old_analytics_events()`         | `analytics_events` > 180 dias                                                                                                                                                                                                                | `cleanup-analytics-events`, `0 3 1 * *`             |
 | `cleanup_old_email_logs()`               | `email_sent_log` > 90 dias                                                                                                                                                                                                                   | `cleanup-email-logs-monthly`, `15 3 1 * *`          |
-| `cleanup_old_abandoned_carts()`          | `abandoned_carts` não recuperados com `updated_at` > 90 dias                                                                                                                                                                                 | `cleanup-abandoned-carts-monthly`, `20 3 1 * *`     |
-| `purge_stale_email_subscribers()`        | Não confirmados > 30 dias, descadastrados > 90 dias                                                                                                                                                                                          | `purge-stale-subscribers-monthly`, `30 3 1 * *`     |
+| `cleanup_old_abandoned_carts()`          | `abandoned_carts` não recuperados com `updated_at` > 90 dias e recuperados com `recovered_at` > 90 dias                                                                                                                                      | `cleanup-abandoned-carts-monthly`, `20 3 1 * *`     |
+| `purge_stale_email_subscribers()`        | Não confirmados > 30 dias, descadastrados > 90 dias (o hash do descadastrado fica em `email_suppressions`)                                                                                                                                   | `purge-stale-subscribers-monthly`, `30 3 1 * *`     |
 | `purge_old_rate_limit_hits()`            | Janelas de `rate_limit_hit` > 24h                                                                                                                                                                                                            | `purge-rate-limit-hits-hourly`, `20 * * * *`        |
-| `release_stale_coupon_reservations()`    | Devolve o uso de cupom (global e individual) de pedido não aprovado com mais de 2h (marca `coupon_released_at`)                                                                                                                              | `release-stale-coupon-reservations`, `*/15 * * * *` |
+| `release_stale_coupon_reservations()`    | Devolve o uso de cupom (global e individual) de pedido não aprovado com mais de 2h (marca `coupon_released_at`; cupom não achado não marca)                                                                                                  | `release-stale-coupon-reservations`, `*/15 * * * *` |
 | `rate_limit_hit(text, text, int, int)`   | Incremento atômico do contador (`insert … on conflict do update`)                                                                                                                                                                            | —                                                   |
-| `increment_coupon_usage(bigint, text)`   | Reserva um uso numa transação só (`FOR UPDATE`): `max_uses`, `max_uses_per_customer` e, em `purchase_milestone`, usos ganhos = compras aprovadas ÷ `purchases_required`. NULL = recusado. A versão de 1 argumento foi removida (ambiguidade) | —                                                   |
+| `increment_coupon_usage(bigint, text)`   | Reserva um uso numa transação só (`FOR UPDATE`): ativo e datas, `max_uses`, limite por cliente (1 em `new_customers`), "sem compra aprovada" em `new_customers` e usos ganhos em `purchase_milestone`. NULL = recusado (nada fica reservado) | —                                                   |
 | `decrement_coupon_usage(bigint, text)`   | Devolve um uso global e, com a chave, o individual (nunca abaixo de zero)                                                                                                                                                                    | —                                                   |
 | `release_coupon_reservation(uuid)`       | Devolve na hora o cupom de um pedido cujo checkout falhou antes da preferência no MP                                                                                                                                                         | —                                                   |
 | `product_sales_counts(timestamptz, int)` | Quantidade vendida por produto em pedidos aprovados ("mais vendidos")                                                                                                                                                                        | —                                                   |
-| `find_profile_id_by_email(text)`         | `profiles.id` por `lower(email)` (índice `profiles_lower_email_idx`)                                                                                                                                                                         | —                                                   |
+| `find_profile_id_by_email(text)`         | Id da conta pelo e-mail, sem diferenciar caixa: procura em `auth.users` e, na falta, em `profiles.email` (desde `20261213020002`)                                                                                                            | —                                                   |
 
 Sem `pg_cron` habilitado, as migrations só emitem um `notice` e as limpezas precisam ser rodadas à
 mão (`select public.purge_old_logs();` etc.). Conferir os jobs: `select jobname, schedule from cron.job;`.
 
-## Migrations (30)
+## Migrations (34)
 
 Em ordem, aplicadas com `npm run supabase:db:push`.
 
@@ -443,6 +460,20 @@ Em ordem, aplicadas com `npm run supabase:db:push`.
 | `20261031020000_storage_buckets_visibility.sql`          | Visibilidade dos buckets no banco: `product_files` privado; `product_images` e `product_videos` públicos                                                                                                                  |
 | `20261102000000_storage_bucket_limits.sql`               | `file_size_limit` e `allowed_mime_types` dos três buckets gravados no banco (iguais aos de `handlers/admin/upload-url.js`), para não depender do PUT em runtime                                                           |
 | `20261104000000_review_hardening.sql`                    | `purge_old_logs()` sem `admin_audit_log` (permanente), `revoke truncate`, remove `profiles_own_update`, teto de 120 em `display_name`, `slugify()` com `extensions` no search_path                                        |
+| `20261213010000_coupon_reservation_hardening.sql`        | `orders.coupon_id` (FK RESTRICT), código de cupom imutável após uso, reserva com teto 1 em `new_customers` e datas, devolução pelo id, evento quando a recontagem tardia passa do teto                                    |
+| `20261213010100_orders_charged_total_and_effects.sql`    | `order_items.charged_total` (valor cobrado) e `orders.first_approval_processed_at` (preenchido nos pedidos já aprovados)                                                                                                  |
+| `20261213010200_download_usage_evidence.sql`             | `download_tokens.first_used_at`/`download_count`, preenchidos a partir de `download_logs`                                                                                                                                 |
+| `20261213010300_products_price_name_checks.sql`          | CHECK `price > 0` e nome não vazio em `products` (NOT VALID; validado se os dados permitirem)                                                                                                                             |
+| `20261213020000_staff_session_version.sql`               | `profiles.session_version` e `bump_profile_session_version()`: sessão do staff cai ao sair, ao mudar de papel ou ao trocar a dona                                                                                         |
+| `20261213020001_rate_limit_distinct_and_peek.sql`        | `rate_limit_hit_distinct()` (balde e teto de recursos distintos numa transação) e `rate_limit_peek()`                                                                                                                     |
+| `20261213020002_profiles_email_backfill_and_lookup.sql`  | Backfill de `profiles.email` a partir de `auth.users` e `find_profile_id_by_email()` procurando primeiro em `auth.users`                                                                                                  |
+| `20261213020003_coupon_forget_email.sql`                 | `remove_email_from_coupons()`: a exclusão de conta tira o e-mail das listas de cupom                                                                                                                                      |
+| `20261213030000_email_suppressions.sql`                  | Cria `email_suppressions`, trigger de supressão no descadastro, backfill dos descadastrados e purga de inscritos que mantém o hash                                                                                        |
+| `20261213030001_analytics_events_properties_size.sql`    | CHECK `not valid` de 8 KB em `analytics_events.properties`                                                                                                                                                                |
+| `20261213030002_abandoned_carts_recovered_lifecycle.sql` | UNIQUE de carrinho só entre os não recuperados; `cleanup_old_abandoned_carts()` passa a apagar também os recuperados com mais de 90 dias                                                                                  |
+| `20261213030003_admin_audit_retention.sql`               | Retenção de 18 meses em `admin_audit_log` (`purge_old_admin_audit_log()` e job mensal) e minimização dos dados pessoais já gravados                                                                                       |
+| `20261213040000_products_seller_to_store_owner.sql`      | Atribui à dona (`settings.storeOwner`, se for professor(a) válido) os produtos com `seller_id` NULL e põe `not null` quando não sobra nenhum; sem dona definida, não muda nada                                            |
+| `20261213050001_products_approval.sql`                   | `products.approved_at`; produtos existentes ficam aprovados, material novo de professora espera o admin                                                                                                                   |
 
 ### Criar uma migration
 
@@ -487,8 +518,8 @@ pg_dump "$SUPABASE_DB_URL" --schema public --no-owner --no-acl > backup-$(date +
 
 ## Pendências do banco
 
-- `products.seller_id` ainda aceita NULL: atribuir os produtos legados e tornar a coluna
-  obrigatória numa migration nova.
+- `products.seller_id` ainda aceita NULL até rodar `20261213040000` em produção: ela atribui os
+  produtos sem dono à dona (`settings.storeOwner`) e só põe `not null` se não sobrar nenhum.
 - Arquivo de download por professor: o caminho em `product_files` não tem prefixo por vendedor
   (detalhe em [08-SEGURANCA](./08-SEGURANCA.md)).
 - Não há registro de restauração de backup testada; decidir o plano do Supabase (Free ou Pro com PITR).

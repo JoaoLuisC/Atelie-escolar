@@ -24,6 +24,22 @@ const { validateProductMedia } = require('../../lib/product-media');
 
 const log = createLogger('teacher-products');
 
+// ════════════════════════════════════════════════════════════════════
+// MATERIAL DE PROFESSORA NASCE FORA DA LOJA (M25/B6 da revisão de 12/12/2026)
+//
+// Antes o POST gravava `active: true` e o produto entrava na vitrine na hora,
+// com qualquer caminho de `product_files` — inclusive o PDF pago de outra
+// pessoa. Agora:
+//   • o arquivo é obrigatório e precisa estar na pasta dela
+//     (`product_files/<sellerId>/…`, lib/product-media.js), que é onde o envio
+//     da área do professor grava (handlers/admin/upload-url.js);
+//   • o produto nasce `active: false`, sem `approved_at`. Quem publica é o
+//     admin da plataforma ("Professores e clientes" → PATCH /admin/products,
+//     que grava `approved_at`);
+//   • depois de aprovado, ela pausa e reativa à vontade. Antes da aprovação,
+//     o PATCH que ativa responde 409.
+// ════════════════════════════════════════════════════════════════════
+
 function invalid(message) {
   return { status: 400, code: ERROR_CODES.VALIDATION_FAILED, message };
 }
@@ -68,7 +84,11 @@ module.exports = async function teacherProductsHandler(req, res) {
       if (!parsed.ok) return fail(res, invalid(parsed.message));
       const categoryId = req.body?.categoryId ? parse(uuidId, req.body.categoryId) : null;
       if (categoryId && !categoryId.ok) return fail(res, invalid('Categoria inválida.'));
-      const mediaError = validateProductMedia({ downloadUrl: req.body?.downloadUrl });
+      const downloadUrl = String(req.body?.downloadUrl || '').trim();
+      if (!downloadUrl) {
+        return fail(res, invalid('Envie o arquivo do material antes de cadastrar.'));
+      }
+      const mediaError = validateProductMedia({ downloadUrl, sellerId });
       if (mediaError) return fail(res, invalid(mediaError));
       if (categoryId?.data && !(await categoryExists(categoryId.data))) {
         return fail(res, invalid('Categoria não encontrada.'));
@@ -79,24 +99,25 @@ module.exports = async function teacherProductsHandler(req, res) {
         name: parsed.data.name,
         price: parsed.data.price,
         description: String(req.body?.description || '').trim(),
-        download_url: String(req.body?.downloadUrl || '').trim(),
+        download_url: downloadUrl,
         category_id: categoryId?.data || null,
-        active: true,
+        // Fora da loja até o admin aprovar (ver o bloco no topo).
+        active: false,
       });
       await logAdminAction({
         req,
         action: 'create',
         targetType: 'product',
         targetId: String(product.id),
-        after: { name: parsed.data.name, price: parsed.data.price, sellerId },
+        after: { name: parsed.data.name, price: parsed.data.price, sellerId, active: false },
       });
-      return ok(res, { id: String(product.id) }, { status: 201 });
+      return ok(res, { id: String(product.id), pendingApproval: true }, { status: 201 });
     }
 
     const parsed = parse(productPatchSchema, req.body || {});
     if (!parsed.ok) return fail(res, invalid(parsed.message));
     const product = await getTableRow('products', {
-      select: 'id',
+      select: 'id,approved_at',
       filters: [
         { column: 'id', value: parsed.data.id },
         { column: 'seller_id', value: sellerId },
@@ -107,6 +128,14 @@ module.exports = async function teacherProductsHandler(req, res) {
         status: 404,
         code: ERROR_CODES.PRODUCT_NOT_FOUND,
         message: 'Produto não encontrado.',
+      });
+    }
+    if (parsed.data.active === true && !product.approved_at) {
+      return fail(res, {
+        status: 409,
+        code: ERROR_CODES.CONFLICT,
+        message:
+          'Este material ainda espera a aprovação do administrador. Ele entra na loja assim que for aprovado.',
       });
     }
     const payload = { updated_at: new Date().toISOString() };

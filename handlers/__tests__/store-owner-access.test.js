@@ -123,23 +123,39 @@ describe('lib/store-owner · isStoreOwner', () => {
     const { isStoreOwner } = load(null);
     expect(await isStoreOwner({ role: 'seller', userId: OWNER_ID })).toBe(false);
   });
+
+  // B27: o id gravado era lido como veio e comparado com o do login em
+  // minúsculas — gravado em MAIÚSCULAS, a dona perdia o painel sem erro.
+  it('id gravado em maiúsculas continua sendo a dona', async () => {
+    const { isStoreOwner, getStoreOwnerId } = load({ sellerId: `  ${OWNER_ID.toUpperCase()} ` });
+    expect(await isStoreOwner({ role: 'seller', userId: OWNER_ID })).toBe(true);
+    expect(await isStoreOwner({ role: 'seller', userId: OWNER_ID.toUpperCase() })).toBe(true);
+    expect(await getStoreOwnerId()).toBe(OWNER_ID);
+  });
 });
 
 describe('PUT /api/admin/store-owner', () => {
   let logAdminAction;
   let profile;
   let updates;
+  let currentOwner;
+  let rpcCalls;
 
   function loadStoreOwnerHandler() {
     logAdminAction = vi.fn(async () => {});
     updates = [];
+    rpcCalls = [];
     installModuleMock('../../lib/admin-audit', { logAdminAction });
     installPartialMock('../../lib/supabase', {
       getSupabaseConfig: () => ({ url: 'https://stub.supabase.co', serviceRoleKey: 'k' }),
+      supabaseRequest: vi.fn(async (path, options) => {
+        rpcCalls.push({ path, body: JSON.parse(options.body) });
+        return 1;
+      }),
       serviceRoleHelpers: {
         getTableRow: vi.fn(async (table) => {
           if (table === 'profiles') return profile;
-          return { setting_key: 'storeOwner', setting_value: { sellerId: null } };
+          return { setting_key: 'storeOwner', setting_value: { sellerId: currentOwner } };
         }),
         updateTable: vi.fn(async (...args) => updates.push(args)),
         insertIntoTable: vi.fn(async () => [{}]),
@@ -147,6 +163,49 @@ describe('PUT /api/admin/store-owner', () => {
     });
     return loadHandler('../admin/store-owner.js');
   }
+
+  beforeEach(() => {
+    currentOwner = null;
+  });
+
+  // M11: o "dona da loja" vai assinado no cookie. Sem revogar, a antiga
+  // mantinha o painel da loja por até 8h depois da troca.
+  it('trocar a dona derruba as sessões da antiga e da nova', async () => {
+    currentOwner = OTHER_ID;
+    profile = { id: OWNER_ID, role: 'SELLER' };
+    const handler = loadStoreOwnerHandler();
+    const res = createMockRes();
+
+    await handler(put({ role: 'admin', userId: OTHER_ID }, OWNER_ID), res);
+
+    expect(res.statusCode).toBe(200);
+    const revogadas = rpcCalls
+      .filter((call) => call.path === 'rpc/bump_profile_session_version')
+      .map((call) => call.body.p_user_id)
+      .sort();
+    expect(revogadas).toEqual([OWNER_ID, OTHER_ID].sort());
+  });
+
+  it('salvar a mesma dona não derruba ninguém', async () => {
+    currentOwner = OWNER_ID;
+    profile = { id: OWNER_ID, role: 'SELLER' };
+    const handler = loadStoreOwnerHandler();
+
+    await handler(put({ role: 'admin', userId: OTHER_ID }, OWNER_ID), createMockRes());
+
+    expect(rpcCalls.filter((call) => call.path.includes('bump'))).toHaveLength(0);
+  });
+
+  it('grava o id em minúsculas (B27)', async () => {
+    profile = { id: OWNER_ID, role: 'SELLER' };
+    const handler = loadStoreOwnerHandler();
+    const res = createMockRes();
+
+    await handler(put({ role: 'admin', userId: OTHER_ID }, OWNER_ID.toUpperCase()), res);
+
+    expect(res.statusCode).toBe(200);
+    expect(updates[0][2].setting_value).toEqual({ sellerId: OWNER_ID });
+  });
 
   function put(identity, sellerId) {
     return req(identity, {

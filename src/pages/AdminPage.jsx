@@ -41,6 +41,7 @@ import {
   deriveRecentOrders,
   deriveTicketMedio,
   getSectionDefaultTitle,
+  MAX_HOME_SECTIONS,
   parseHomeSectionsSetting,
   serializeHomeSections,
 } from '../components/admin/utils/derive';
@@ -149,6 +150,9 @@ export function AdminPage({ variant = 'store' }) {
   const [ordersFilter, setOrdersFilter] = useState('');
   const [vitrineSections, setVitrineSections] = useState([]);
   const [storePageTab, setStorePageTab] = useState('page');
+  // Rascunho da página da loja com alteração não salva (M40): trocar de aba
+  // desmonta o editor, então pergunta antes.
+  const [homeDirty, setHomeDirty] = useState(false);
   const [vitrineSaving, setVitrineSaving] = useState(false);
   const [adminConfig, setAdminConfig] = useState({});
   const [securitySaving, setSecuritySaving] = useState(false);
@@ -232,11 +236,10 @@ export function AdminPage({ variant = 'store' }) {
           if (cancelled) return;
           setDashboardData(data);
           if (activeTab === 'vitrine') {
+            // Sem setting salvo, o editor mostra a vitrine padrão — a mesma que
+            // a home exibe nesse caso (B8).
             setVitrineSections(
-              parseHomeSectionsSetting(
-                data.settings?.homeSections || { sections: [] },
-                data.categories || [],
-              ),
+              parseHomeSectionsSetting(data.settings?.homeSections, data.categories || []),
             );
           }
         }
@@ -344,8 +347,25 @@ export function AdminPage({ variant = 'store' }) {
     }
   }
 
+  function confirmDiscardHomeDraft() {
+    return (
+      !homeDirty ||
+      Boolean(
+        globalThis.window.confirm?.(
+          'A página da loja tem alterações que ainda não foram salvas. Sair sem salvar?',
+        ),
+      )
+    );
+  }
+
+  function changeTab(tab) {
+    if (tab !== activeTab && !confirmDiscardHomeDraft()) return;
+    setActiveTab(tab);
+  }
+
   // Sem redirect: com a sessão encerrada, o ProtectedRoute mostra o login na própria /admin.
   async function onLogout() {
+    if (!confirmDiscardHomeDraft()) return;
     try {
       await logoutAdmin();
       pushToast('Sessão administrativa encerrada.', 'info');
@@ -493,9 +513,13 @@ export function AdminPage({ variant = 'store' }) {
     // A confirmação diz o que acontece depois (ADM-31): os produtos ficam sem
     // categoria e a seção da página inicial ligada a ela some.
     const id = String(category.id);
-    const productCount = (dashboardData.products || []).filter(
-      (product) => String(product.categoryId || '') === id,
-    ).length;
+    // `productCount` vem do servidor e conta TODOS os produtos da categoria,
+    // inclusive os de outras professoras e os sem dono — a lista de produtos
+    // desta tela é só a da dona, e a exclusão vale para todos (B25).
+    const productCount = Number.isFinite(category.productCount)
+      ? category.productCount
+      : (dashboardData.products || []).filter((product) => String(product.categoryId || '') === id)
+          .length;
     const sectionCount = (dashboardData.settings?.homeSections?.sections || []).filter(
       (section) => section?.type === 'category' && String(section?.categoryId || '') === id,
     ).length;
@@ -553,10 +577,27 @@ export function AdminPage({ variant = 'store' }) {
   }
 
   async function handleVitrineSave() {
+    // O servidor guarda no máximo MAX_HOME_SECTIONS faixas e descartava o resto
+    // em silêncio, com "Vitrine salva com sucesso." (B8). Barra antes de enviar.
+    const excess = vitrineSections.length - MAX_HOME_SECTIONS;
+    if (excess > 0) {
+      pushToast(
+        `A vitrine aceita até ${MAX_HOME_SECTIONS} faixas. Remova ${excess} ${excess === 1 ? 'faixa' : 'faixas'} antes de salvar.`,
+        'error',
+      );
+      return;
+    }
     try {
       setVitrineSaving(true);
       const payload = serializeHomeSections(vitrineSections, getSectionDefaultTitle);
-      await saveAdminSetting({ key: 'homeSections', value: payload });
+      const saved = await saveAdminSetting({ key: 'homeSections', value: payload });
+      if (saved?.ignoredFields?.length) {
+        pushToast(
+          'Vitrine salva, mas algumas faixas não foram aceitas. Recarregue a aba e confira.',
+          'error',
+        );
+        return;
+      }
       pushToast('Vitrine salva com sucesso.', 'success');
     } catch (error) {
       handleAdminError(error, 'Erro ao salvar vitrine.');
@@ -725,9 +766,13 @@ export function AdminPage({ variant = 'store' }) {
                 onSave={handleVitrineSave}
                 saving={vitrineSaving}
               />
-            ) : (
-              <HomeContentEditor />
-            )}
+            ) : null}
+            {/* O editor fica MONTADO na sub-aba Vitrine (só escondido): o
+                próprio editor manda ir lá, e desmontar descartava o rascunho
+                sem aviso (M40). */}
+            <div hidden={storePageTab === 'shelves'}>
+              <HomeContentEditor onDirtyChange={setHomeDirty} />
+            </div>
           </div>
         );
       case 'seguranca':
@@ -735,7 +780,7 @@ export function AdminPage({ variant = 'store' }) {
           <SecurityTab config={adminConfig} onSave={handleSecuritySave} saving={securitySaving} />
         );
       case 'plataforma':
-        return <PlatformTab />;
+        return <PlatformTab onAuthExpired={onAuthExpired} />;
       case 'conta':
         return <AccountTab />;
       default:
@@ -755,7 +800,7 @@ export function AdminPage({ variant = 'store' }) {
         variant={variant}
         tabs={panelTabs}
         activeTab={activeTab}
-        onTabChange={setActiveTab}
+        onTabChange={changeTab}
         pageTitle={pageTitle}
         userLabel={adminEmail || (variant === 'platform' ? 'Administração' : 'Professora')}
         onLogout={onLogout}

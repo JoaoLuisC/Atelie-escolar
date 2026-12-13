@@ -192,6 +192,8 @@ describe('regressões de autorização nas queries PostgREST', () => {
     await handler({ method: 'GET', headers: { cookie }, query: {} }, res);
 
     expect(res.statusCode).toBe(200);
+    // B3: a lista de pedidos é da cliente logada — nem navegador nem proxy guardam.
+    expect(res.headers['Cache-Control']).toBe('no-store, max-age=0');
 
     // A âncora é a chave forte do Supabase Auth, não um atributo autodeclarado.
     const ordersUrl = urlFor('orders?');
@@ -227,6 +229,7 @@ describe('regressões de autorização nas queries PostgREST', () => {
     await handler({ method: 'GET', headers: {}, query: {} }, res);
 
     expect(res.statusCode).toBe(401);
+    expect(res.headers['Cache-Control']).toBe('no-store, max-age=0');
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 
@@ -290,6 +293,41 @@ describe('regressões de autorização nas queries PostgREST', () => {
     for (const entry of leiturasDeOrders) {
       expect(decodeURIComponent(entry.url)).toContain(`customer_id=eq.${SESSION_UID}`);
     }
+  });
+
+  // G4 (revisão de 12/12): a sessão provisória do cadastro no checkout não
+  // confirma o e-mail. Se ela algum dia sair para um uid que já tinha pedidos,
+  // esses pedidos (e seus tokens de download) não podem aparecer.
+  it('sessão provisória só lista pedidos feitos depois que ela nasceu, sem adoção', async () => {
+    installIdentity({ email: SESSION_EMAIL });
+    stubFetch(({ url, method }) => {
+      if (url.includes('orders?') && method === 'PATCH') return [{ id: ORDER_INTERNAL_ID }];
+      if (url.includes('orders?')) return [ORDER_ROW];
+      return [];
+    });
+
+    const antes = Date.now();
+    const cookie = sessionCookie({
+      uid: SESSION_UID,
+      email: SESSION_EMAIL,
+      name: 'Ana',
+      role: '',
+      pending: true,
+    });
+    const handler = loadHandler('../customer-orders.js');
+    const res = createMockRes();
+
+    await handler({ method: 'GET', headers: { cookie }, query: {} }, res);
+
+    expect(res.statusCode).toBe(200);
+    expect(urlFor('orders?', 'PATCH'), 'sessão provisória não adota órfãos').toBeUndefined();
+
+    const leitura = decodeURIComponent(urlFor('orders?'));
+    expect(leitura).toContain(`customer_id=eq.${SESSION_UID}`);
+    const desde = Date.parse(leitura.match(/created_at=gte\.([^&]+)/)?.[1] || '');
+    expect(Number.isFinite(desde)).toBe(true);
+    // Início da sessão menos a folga de relógio (5 min), nunca o histórico todo.
+    expect(desde).toBeGreaterThan(antes - 6 * 60 * 1000);
   });
 
   it('products (endpoint público) não projeta download_url', async () => {

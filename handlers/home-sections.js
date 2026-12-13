@@ -66,10 +66,14 @@ function buildDefaultSections(categories) {
 }
 
 function normalizeSections(rawSetting, categories) {
+  // O padrão é para a loja que NUNCA salvou a vitrine. Lista salva — inclusive
+  // vazia — é a escolha da dona: antes, remover todas as faixas e salvar
+  // trazia de volta 3 categorias + Mais vendidos + Novidades (B8).
+  if (!Array.isArray(rawSetting?.sections)) return buildDefaultSections(categories);
   const categoryById = new Map(categories.map((category) => [String(category.id), category]));
-  const sections = Array.isArray(rawSetting?.sections) ? rawSetting.sections : [];
+  const sections = rawSetting.sections;
 
-  const parsed = sections
+  return sections
     .map((section) => {
       const type = String(section?.type || '').trim();
       const enabled = section?.enabled !== false;
@@ -113,8 +117,6 @@ function normalizeSections(rawSetting, categories) {
     })
     .filter(Boolean)
     .filter((section) => section.enabled !== false);
-
-  return parsed.length ? parsed : buildDefaultSections(categories);
 }
 
 module.exports = async function homeSectionsHandler(req, res) {
@@ -182,10 +184,13 @@ module.exports = async function homeSectionsHandler(req, res) {
         image: product.image_url || '',
         categoryId: product.category_id ? String(product.category_id) : null,
         category: category?.name || 'Sem categoria',
-        soldCount: soldCountByProduct.get(String(product.id)) || 0,
         createdAt: product.created_at,
       };
     });
+    // A quantidade vendida só ORDENA a faixa "Mais vendidos" e fica aqui: a
+    // resposta é pública, e o número exato por produto deixava estimar o
+    // faturamento de cada material (B36).
+    const soldOf = (product) => soldCountByProduct.get(product.id) || 0;
 
     const responseSections = sections
       .map((section, index) => {
@@ -208,8 +213,8 @@ module.exports = async function homeSectionsHandler(req, res) {
 
         if (section.type === 'best_sellers') {
           list = [...normalizedProducts].sort((a, b) => {
-            if (b.soldCount !== a.soldCount) {
-              return b.soldCount - a.soldCount;
+            if (soldOf(b) !== soldOf(a)) {
+              return soldOf(b) - soldOf(a);
             }
             return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
           });

@@ -77,6 +77,22 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+describe('DashboardTab · produtos sem dona (M26)', () => {
+  it('avisa quantos produtos estão fora do painel da loja', () => {
+    renderDashboard({ summary: { ...SUMMARY, unownedProducts: 3 } });
+
+    expect(screen.getByRole('status')).toHaveTextContent(
+      /3 produtos estão sem dona e não aparecem no painel da loja/,
+    );
+  });
+
+  it('sem produto sem dona, nenhum aviso', () => {
+    renderDashboard();
+
+    expect(screen.queryByText(/sem dona/)).not.toBeInTheDocument();
+  });
+});
+
 describe('DashboardTab · KPIs do topo', () => {
   it('mostra faturamento, ticket, pedidos aprovados e recorrentes', async () => {
     renderDashboard();

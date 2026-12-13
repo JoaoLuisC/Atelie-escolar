@@ -146,8 +146,9 @@ describe('regra E1 · cobertura de rate limit nas rotas montadas (P3.1)', () => 
     // antes lia o arquivo no disco (que continuou verde durante a regressão do
     // 660fe74); agora só passa se o módulo com `enforceRateLimit` for o que o
     // router montou.
+    // (`send-confirmation-email.js` saiu da lista junto com o endpoint, M7 da
+    // revisão de 12/12/2026.)
     const alvos = [
-      'send-confirmation-email.js',
       'auth/customer/login.js',
       'auth/customer/register.js',
       'auth/customer/google/start.js',

@@ -18,6 +18,7 @@ const {
   setCachePolicy,
 } = require('../../lib/http');
 const { createLogger } = require('../../lib/logger');
+const { startOfZonedMonth } = require('../../lib/timezone');
 
 const log = createLogger('admin-dashboard');
 
@@ -36,6 +37,13 @@ const log = createLogger('admin-dashboard');
 // `log.warn('possivel_truncamento')` para a operação, e o campo `truncated` na
 // resposta, para a tela. Só o log seria insuficiente — a dona da loja não lê
 // log da Vercel, e é ela quem olha o número.
+//
+// ── E O TETO DO PRÓPRIO POSTGREST (G8, 12/12/2026) ──────────────────
+// Passar `limit: 20000` não bastava: o PostgREST corta cada resposta em
+// `max_rows` (1000) sem erro, então `rows.length === limit` NUNCA era verdade
+// e o `truncated` ficava sempre vazio enquanto o faturamento contava só mil
+// pedidos. `listTableRows` agora pagina sozinho acima de 1000 (lib/supabase.js),
+// e o teto abaixo passou a ser de fato o que volta.
 //
 // ── O QUE NÃO FOI FEITO, E POR QUÊ ──────────────────────────────────
 // A janela de data prevista no item NÃO entrou. Ela mudaria, em silêncio,
@@ -74,7 +82,7 @@ async function listCapped(table, options, truncated) {
   const limit = LIMITS[table];
   const rows = await listTableRows(table, { ...options, limit });
 
-  if (rows.length === limit) {
+  if (rows.length >= limit) {
     log.warn('possivel_truncamento', { table, limit });
     truncated.push(table);
   }
@@ -111,8 +119,9 @@ function buildSummary(payload) {
   const approved = orders.filter((order) => order.paymentStatus === 'approved');
   const pending = orders.filter((order) => order.paymentStatus === 'pending');
 
-  const now = new Date();
-  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+  // Mês de Brasília, não o do servidor (UTC): às 22:00 de 30/11 o mês ainda é
+  // novembro (M28).
+  const monthStart = startOfZonedMonth(new Date());
 
   const approvedMonth = approved.filter((order) => {
     const dt = new Date(order.completedAt || order.createdAt || 0);
@@ -137,6 +146,9 @@ function buildSummary(payload) {
     totalUsers: users.length,
     revenueMonth: reais(revenueMonth),
     revenueTotal: reais(revenueTotal),
+    // Produtos sem dona (`seller_id` nulo) não entram no painel da loja, nem
+    // os pedidos e devoluções deles (M26). O número vira aviso na tela.
+    unownedProducts: Number(payload.unownedProducts || 0),
   };
 }
 
@@ -154,7 +166,7 @@ async function loadDashboard(truncated, scope = null) {
       'products',
       {
         select:
-          'id,slug,name,description,price,image_url,download_url,category_id,seller_id,active,featured,created_at,updated_at',
+          'id,slug,name,description,price,image_url,download_url,category_id,seller_id,active,approved_at,featured,created_at,updated_at',
         orderBy: 'created_at',
         ascending: false,
       },
@@ -182,7 +194,7 @@ async function loadDashboard(truncated, scope = null) {
       'orders',
       {
         select:
-          'id,order_code,customer_id,customer_name,customer_email,total_amount,status,payment_status,created_at,completed_at',
+          'id,order_code,customer_id,customer_name,customer_email,total_amount,coupon_code,discount_amount,status,payment_status,created_at,completed_at',
         orderBy: 'created_at',
         ascending: false,
       },
@@ -192,7 +204,10 @@ async function loadDashboard(truncated, scope = null) {
       'order_items',
       {
         select: 'order_id,product_id,product_name,unit_price,quantity',
-        orderBy: 'order_id',
+        // Mais recentes primeiro, como os pedidos: se um dia o teto for
+        // encostado, saem os itens mais antigos — e não uma fatia aleatória
+        // de uuids, que era o que `order_id` dava.
+        orderBy: 'created_at',
         ascending: false,
       },
       truncated,
@@ -231,6 +246,17 @@ async function loadDashboard(truncated, scope = null) {
   const categoryById = new Map(
     categoriesRows.map((category) => [String(category.id), category.name]),
   );
+  // Contagens sobre TODOS os produtos (antes do recorte): a exclusão de
+  // categoria vale para os de qualquer professora (B25), e os sem dona são
+  // justamente os que o recorte esconde (M26).
+  const productCountByCategory = new Map();
+  let unownedProducts = 0;
+  for (const row of rawProducts) {
+    if (!row.seller_id) unownedProducts += 1;
+    if (!row.category_id) continue;
+    const key = String(row.category_id);
+    productCountByCategory.set(key, (productCountByCategory.get(key) || 0) + 1);
+  }
   const downloadCountByProduct = {};
   for (const row of downloadLogsRows) {
     const productId = String(row.product_id || '').trim();
@@ -249,6 +275,8 @@ async function loadDashboard(truncated, scope = null) {
     categoryId: row.category_id ? String(row.category_id) : null,
     sellerId: row.seller_id ? String(row.seller_id) : null,
     active: row.active !== false,
+    // Material de professora espera aprovação (aba Professores e clientes).
+    approvedAt: row.approved_at || null,
     featured: row.featured === true,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -265,6 +293,7 @@ async function loadDashboard(truncated, scope = null) {
     featured: row.featured === true,
     badgeLabel: row.badge_label || '',
     createdAt: row.created_at,
+    productCount: productCountByCategory.get(String(row.id)) || 0,
   }));
 
   const itemsByOrder = new Map();
@@ -286,6 +315,11 @@ async function loadDashboard(truncated, scope = null) {
     customerName: row.customer_name,
     customerEmail: row.customer_email,
     totalAmount: Number(row.total_amount || 0),
+    // O modal de detalhe mostra a linha de desconto a partir destes dois; sem
+    // eles, "1 × R$ 12,90" e "Total R$ 11,61" não fechavam (B21). Mesmo
+    // formato de handlers/admin/orders.js.
+    couponCode: row.coupon_code || null,
+    discountAmount: Number(row.discount_amount || 0),
     status: row.status,
     paymentStatus: row.payment_status,
     createdAt: row.created_at,
@@ -332,7 +366,7 @@ async function loadDashboard(truncated, scope = null) {
     settings[row.setting_key] = safeJsonParse(row.setting_value, null);
   }
 
-  return { products, categories, users, orders, settings };
+  return { products, categories, users, orders, settings, unownedProducts };
 }
 
 module.exports = async function adminDashboardHandler(req, res) {
@@ -354,8 +388,8 @@ module.exports = async function adminDashboardHandler(req, res) {
     }
 
     const truncated = [];
-    const payload = await loadDashboard(truncated, getSellerScope(req));
-    const summary = buildSummary(payload);
+    const { unownedProducts, ...payload } = await loadDashboard(truncated, getSellerScope(req));
+    const summary = buildSummary({ ...payload, unownedProducts });
 
     // Regra E4: relatório administrativo é resposta por usuário, nunca em
     // cache compartilhado.

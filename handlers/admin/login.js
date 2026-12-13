@@ -5,14 +5,21 @@ const {
   serviceRoleHelpers: { getTableRow },
 } = require('../../lib/supabase');
 const { recordSecurityEvent, extractClientIp } = require('../../lib/security-logger');
-const { safeCompare, setSessionCookie } = require('../../lib/admin-session');
-const { resolveSecret } = require('../../lib/env-secret');
 const {
-  getAnonClient,
-  getProfileRoleByEmail,
-  getProfileRoleByUserId,
-} = require('../../services/supabase-auth');
-const { enforceRateLimit, resolveIdentifier, RATE_LIMITS } = require('../../lib/rate-limit');
+  isSameOriginRequest,
+  readStaffSessionVersion,
+  safeCompare,
+  setSessionCookie,
+} = require('../../lib/admin-session');
+const { resolveSecret } = require('../../lib/env-secret');
+const { getAnonClient, getProfileRoleByUserId } = require('../../services/supabase-auth');
+const {
+  ACCOUNT_FAILURE_LIMITS,
+  enforceAccountThrottle,
+  enforceRateLimit,
+  recordAccountFailure,
+  RATE_LIMITS,
+} = require('../../lib/rate-limit');
 const {
   ERROR_CODES,
   fail,
@@ -442,6 +449,17 @@ module.exports = async function adminLoginHandler(req, res) {
   setCachePolicy(res, 'adminReport');
 
   if (guardMethod(req, res, ['POST'])) return;
+  // Login CSRF (M9 da revisão de 12/12): um <form> de outro site com as
+  // credenciais DO ATACANTE chegava aqui, e a navegação top-level grava o
+  // cookie mesmo com SameSite=Strict — a vítima passava a usar o painel na
+  // conta do atacante. Só a própria loja pode pedir login.
+  if (!isSameOriginRequest(req)) {
+    return fail(res, {
+      status: 403,
+      code: ERROR_CODES.FORBIDDEN,
+      message: 'Origem não permitida (possível CSRF).',
+    });
+  }
 
   const email = String(req.body?.email || '')
     .trim()
@@ -478,14 +496,29 @@ module.exports = async function adminLoginHandler(req, res) {
   const gate = challenge.valid
     ? await enforceRateLimit(req, res, {
         ...RATE_LIMITS.adminLoginSecondFactor,
-        // IP + e-mail: o balde do 2º fator não pode ser esvaziado trocando de
-        // conta, nem um admin pode trancar o outro.
-        identifier: `${resolveIdentifier(req)}|${emailKey}`,
+        // Só a CONTA (M13 da revisão de 12/12): com IP + conta, quem tinha a
+        // senha de um admin ganhava 5 chutes de PIN/TOTP por IP — com proxies,
+        // ilimitado. Um admin continua sem poder trancar o outro (cada conta
+        // tem o próprio balde); trancar este exige saber a senha dele.
+        identifier: `conta:${emailKey}`,
       })
     : await enforceRateLimit(req, res, RATE_LIMITS.adminLogin);
 
   if (gate.blocked) {
     return;
+  }
+
+  // Teto só por conta, com atraso progressivo (M13): o balde acima é por
+  // IP + conta e se renova trocando de IP. Só na fase da senha — no 2º fator
+  // a senha já foi aceita e o balde do 2FA já é por conta.
+  if (!challenge.valid) {
+    const accountGate = await enforceAccountThrottle(
+      req,
+      res,
+      ACCOUNT_FAILURE_LIMITS.adminLogin,
+      emailKey,
+    );
+    if (accountGate.blocked) return;
   }
 
   const supabase = getAnonClient();
@@ -503,6 +536,8 @@ module.exports = async function adminLoginHandler(req, res) {
   });
 
   if (authError || !authData?.user?.id) {
+    // Só falha de senha conta no teto por conta; o login certo não gasta nada.
+    await recordAccountFailure(ACCOUNT_FAILURE_LIMITS.adminLogin, emailKey);
     await recordSecurityEvent({
       eventName: 'admin_login_failed',
       severity: 'warn',
@@ -517,12 +552,12 @@ module.exports = async function adminLoginHandler(req, res) {
     });
   }
 
-  // Pelo id da conta primeiro: depois de uma troca de e-mail (aba "Minha
-  // conta"), buscar só pelo e-mail podia não achar o perfil e trancar a
-  // pessoa fora do painel. O e-mail fica de reserva para perfis antigos.
-  const role =
-    (await getProfileRoleByUserId(authData.user.id)) ||
-    (await getProfileRoleByEmail(authData.user.email || email));
+  // SÓ pelo id da conta (B32 da revisão de 12/12). A reserva por e-mail
+  // existia para perfis antigos, mas podia achar o perfil de OUTRA conta: um
+  // perfil com e-mail desatualizado (de antes do trigger de troca de e-mail)
+  // dava o papel daquele perfil a quem hoje tem o e-mail. A migration
+  // 20261213020002 sincroniza profiles.email com auth.users.
+  const role = await getProfileRoleByUserId(authData.user.id);
   const normalizedRole = String(role || '')
     .trim()
     .toLowerCase();
@@ -563,12 +598,14 @@ module.exports = async function adminLoginHandler(req, res) {
   }
 
   const storeOwner = await isStoreOwner({ role: normalizedRole, userId: authData.user.id });
-  // Grava a identidade individual no cookie de sessão (não-repúdio no audit).
+  // Grava a identidade individual no cookie de sessão (não-repúdio no audit),
+  // com a versão de sessão atual da conta (revogação, M11).
   setSessionCookie(res, {
     email: authData.user.email || email,
     role: normalizedRole,
     userId: authData.user.id,
     storeOwner,
+    sessionVersion: await readStaffSessionVersion(authData.user.id),
   });
   return ok(res, { success: true, user: { role: normalizedRole || 'admin', email, storeOwner } });
 };

@@ -22,6 +22,19 @@ const LIMIT = Object.freeze({
   message: 'Limite de publicações atingido. Aguarde antes de tentar novamente.',
 });
 
+// Confirmação do envio do vídeo ao TikTok (M30): só grava a auditoria, sem
+// chamar rede nenhuma. Balde próprio para não gastar a cota de publicações
+// (antes cada tentativa barrada no navegador já gastava uma das 20).
+const CONFIRM_LIMIT = Object.freeze({
+  bucket: 'admin-social-confirm',
+  limit: 40,
+  windowSeconds: 60 * 60,
+  message: 'Muitas confirmações em pouco tempo. Aguarde alguns minutos.',
+});
+
+// publish_id do TikTok, como "v_pub_file~v2-1.7184728812937774097".
+const TIKTOK_PUBLISH_ID = /^[\w.~:-]{1,200}$/;
+
 const ENV_BY_PLATFORM = Object.freeze({
   facebook: ['META_PAGE_ACCESS_TOKEN', 'FACEBOOK_PAGE_ID'],
   instagram: ['META_PAGE_ACCESS_TOKEN', 'INSTAGRAM_BUSINESS_ID'],
@@ -46,10 +59,38 @@ const TIKTOK_MAX_SINGLE_CHUNK = 64 * 1024 * 1024;
 // cobre qualquer imagem de vitrine.
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 
+/**
+ * B30: o servidor faz HEAD na mídia e as redes baixam a mesma URL. O painel só
+ * manda mídia que ele mesmo subiu ao Storage, então só vale a URL pública do
+ * Storage DESTE projeto — qualquer outra deixava o servidor bater em endereço
+ * arbitrário (inclusive interno, via redirecionamento).
+ */
+function isProjectStorageUrl(value) {
+  const base = String(process.env.SUPABASE_URL || '').trim();
+  if (!base) return false;
+  try {
+    const url = new URL(value);
+    return (
+      url.origin === new URL(base).origin &&
+      url.pathname.startsWith('/storage/v1/object/public/') &&
+      !url.username &&
+      !url.password
+    );
+  } catch {
+    return false;
+  }
+}
+
 /** Tamanho anunciado pela URL pública (HEAD). Desconhecido = não bloqueia. */
 async function remoteSize(url) {
   try {
-    const response = await fetch(url, { method: 'HEAD', signal: AbortSignal.timeout(5_000) });
+    // `redirect: 'error'`: o Storage serve o objeto direto; redirecionamento
+    // aqui só serviria para levar o HEAD a outro endereço (B30).
+    const response = await fetch(url, {
+      method: 'HEAD',
+      redirect: 'error',
+      signal: AbortSignal.timeout(5_000),
+    });
     const length = Number(response.headers.get('content-length'));
     return Number.isFinite(length) && length > 0 ? length : null;
   } catch {
@@ -121,6 +162,39 @@ async function jsonRequest(url, { token, method = 'POST', body }) {
   return data;
 }
 
+/**
+ * POST { platform: 'tiktok', action: 'confirm-upload', publishId }: o painel
+ * chama depois que o navegador terminou de enviar o vídeo ao TikTok. Só aqui a
+ * publicação entra na auditoria (M30): o `video/init` sozinho não publica
+ * nada, e o envio pode falhar no navegador (CSP, rede, aba fechada).
+ */
+async function confirmTikTokUpload(req, res) {
+  const gate = await enforceRateLimit(req, res, CONFIRM_LIMIT);
+  if (gate.blocked) return;
+
+  const { platform, publishId } = req.body || {};
+  if (
+    platform !== 'tiktok' ||
+    typeof publishId !== 'string' ||
+    !TIKTOK_PUBLISH_ID.test(publishId)
+  ) {
+    return fail(res, {
+      status: 400,
+      code: ERROR_CODES.VALIDATION_FAILED,
+      message: 'Confirmação de envio inválida.',
+    });
+  }
+
+  await logAdminAction({
+    req,
+    action: 'publish',
+    targetType: 'social_post',
+    targetId: `tiktok:${publishId}`,
+    after: { platform: 'tiktok', externalId: publishId, hasMedia: true, uploaded: true },
+  });
+  return ok(res, { platform: 'tiktok', publishId });
+}
+
 module.exports = async function socialPublishHandler(req, res) {
   // Ordem da regra A3: CORS → método → autenticação → rate limit → schema → try.
   setAdminCorsHeaders(req, res);
@@ -135,6 +209,8 @@ module.exports = async function socialPublishHandler(req, res) {
       ),
     });
   }
+
+  if (req.body?.action === 'confirm-upload') return confirmTikTokUpload(req, res);
 
   const gate = await enforceRateLimit(req, res, LIMIT);
   if (gate.blocked) return;
@@ -151,6 +227,14 @@ module.exports = async function socialPublishHandler(req, res) {
       status: 503,
       code: ERROR_CODES.SERVICE_UNAVAILABLE,
       message: 'Conecte e autorize esta rede nas variáveis do ambiente antes de publicar.',
+    });
+  }
+
+  if (mediaUrl && !isProjectStorageUrl(mediaUrl)) {
+    return fail(res, {
+      status: 400,
+      code: ERROR_CODES.VALIDATION_FAILED,
+      message: 'Envie a imagem pelo painel: só a mídia guardada na loja pode ser publicada.',
     });
   }
 
@@ -254,6 +338,13 @@ module.exports = async function socialPublishHandler(req, res) {
     const externalId = String(
       result?.id || result?.data?.publish_id || result?.messages?.[0]?.id || 'accepted',
     );
+    if (platform === 'tiktok') {
+      // O `video/init` só reserva o envio: o vídeo ainda vai do navegador
+      // para o TikTok. A auditoria espera a confirmação (confirmTikTokUpload);
+      // aqui fica só o rastro no log.
+      log.info('tiktok_envio_iniciado', { publishId: externalId });
+      return ok(res, { platform, result });
+    }
     await logAdminAction({
       req,
       action: 'publish',

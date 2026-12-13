@@ -30,6 +30,7 @@ const AI_ASSIST_RATE_LIMIT = Object.freeze({
 const AI_MESSAGES = Object.freeze({
   AI_NOT_CONFIGURED: 'A IA ainda não está configurada neste ambiente (GEMINI_API_KEY).',
   AI_QUOTA: 'A cota gratuita da IA acabou por agora. Tente de novo mais tarde.',
+  AI_TIMEOUT: 'A IA demorou demais para responder. Tente de novo em alguns minutos.',
   AI_FAILED: 'A IA não conseguiu responder agora. Tente de novo em alguns minutos.',
 });
 

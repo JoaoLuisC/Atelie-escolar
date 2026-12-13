@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
+  confirmTikTokPublish,
   fetchSocialConnections,
   publishSocialContent,
   uploadProductAsset,
@@ -19,6 +20,18 @@ const PLATFORMS = [
 
 const INPUT_CLASS = 'rounded-lg border border-slate-200 px-3 py-2';
 const LABEL_CLASS = 'mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500';
+
+/** Identidade do conteúdo enviado: mesma rede, texto e mídia = mesmo post. */
+function contentKey(form, file, mediaUrl) {
+  return JSON.stringify([
+    form.platform,
+    form.title,
+    form.caption,
+    form.link,
+    form.recipient,
+    file ? [file.name, file.size] : mediaUrl,
+  ]);
+}
 
 function emptyForm(platform = 'facebook') {
   return {
@@ -45,6 +58,9 @@ export function SocialPublishingTab() {
   const [publishing, setPublishing] = useState(false);
   // { tone: 'success' | 'error', text } — o tom decide o papel ARIA.
   const [message, setMessage] = useState(null);
+  // Conteúdo cujo envio estourou o tempo (M31): o servidor pode ter publicado
+  // depois que a tela desistiu. Reenviar o MESMO conteúdo pede confirmação.
+  const uncertainKey = useRef(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -88,6 +104,15 @@ export function SocialPublishingTab() {
 
   async function submit(event) {
     event.preventDefault();
+    const key = contentKey(form, file, mediaUrl);
+    if (
+      uncertainKey.current === key &&
+      !globalThis.window.confirm?.(
+        'A última tentativa com este mesmo conteúdo pode ter sido publicada. Confira na rede. Publicar de novo mesmo assim?',
+      )
+    ) {
+      return;
+    }
     setPublishing(true);
     setMessage(null);
     try {
@@ -105,7 +130,12 @@ export function SocialPublishingTab() {
       });
       if (form.platform === 'tiktok' && file) {
         await uploadTikTokVideo(data.result?.data?.upload_url, file, setProgress);
+        // Só agora a publicação entra na auditoria (M30). O vídeo já está no
+        // TikTok: se o registro falhar, não há o que a dona refazer.
+        const publishId = data.result?.data?.publish_id;
+        if (publishId) await confirmTikTokPublish(publishId).catch(() => {});
       }
+      uncertainKey.current = null;
       setForm(emptyForm(form.platform));
       resetMedia();
       setMessage({
@@ -113,6 +143,7 @@ export function SocialPublishingTab() {
         text: 'Conteúdo enviado. A rede ainda pode processar ou moderar a publicação.',
       });
     } catch (error) {
+      uncertainKey.current = error?.uncertain ? key : null;
       setMessage({ tone: 'error', text: friendlyAdminError(error, 'Não foi possível publicar.') });
     } finally {
       setPublishing(false);

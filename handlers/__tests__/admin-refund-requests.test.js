@@ -47,12 +47,26 @@ describe('PUT · atualizar solicitação', () => {
     const result = await operations.PUT({
       body: { id: REQUEST_ID, status: 'accepted', response: '  Reembolso feito.  ' },
     });
-    expect(result).toEqual({ status: 200, body: {} });
+    expect(result).toMatchObject({ status: 200, body: {} });
     expect(updateTable).toHaveBeenCalledWith(
       'refund_requests',
       { id: `eq.${REQUEST_ID}` },
       expect.objectContaining({ status: 'accepted', admin_response: 'Reembolso feito.' }),
     );
+  });
+
+  it('devolve o antes/depois para a auditoria (achado B4)', async () => {
+    const { operations } = arrangePut({
+      requestRow: { ...PENDING, status: 'open', admin_response: '' },
+      orderRow: ORDER,
+    });
+    const result = await operations.PUT({
+      body: { id: REQUEST_ID, status: 'accepted', response: 'Reembolso feito.' },
+    });
+    expect(result.audit).toEqual({
+      before: { id: REQUEST_ID, order_id: 'p1', status: 'open', admin_response: '' },
+      after: { status: 'accepted', admin_response: 'Reembolso feito.' },
+    });
   });
 
   it('403 quando o pedido está fora do recorte da professora — e nada é gravado', async () => {

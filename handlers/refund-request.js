@@ -2,6 +2,7 @@ const {
   serviceRoleHelpers: { getTableRow, insertIntoTable, listTableRows },
 } = require('../lib/supabase');
 const { getCustomerSessionFromRequest } = require('../lib/customer-session');
+const { pendingCreatedAtFilters } = require('../lib/pending-session');
 const { enforceRateLimit } = require('../lib/rate-limit');
 const { ERROR_CODES, fail, guardMethod, ok } = require('../lib/http');
 const { createLogger } = require('../lib/logger');
@@ -25,12 +26,15 @@ const log = createLogger('refund-request');
 const RATE_LIMIT = { bucket: 'refund-request', limit: 10, windowSeconds: 600 };
 const ACTIVE_STATUSES = '(open,contacted,accepted)';
 
-async function loadEligibility(uid) {
+// `pendingFilters`: na sessão provisória (lib/pending-session.js), só os
+// pedidos feitos depois que ela nasceu.
+async function loadEligibility(uid, pendingFilters = []) {
   const orders = await listTableRows('orders', {
     select: 'id,order_code,completed_at,created_at',
     filters: [
       { column: 'customer_id', value: uid },
       { column: 'payment_status', value: 'approved' },
+      ...pendingFilters,
     ],
   });
   const evidence = await loadDownloadEvidence(orders.map((order) => order.id));
@@ -72,17 +76,21 @@ module.exports = async function refundRequestHandler(req, res) {
     });
   }
 
+  // Sessão provisória (cadastro no checkout, e-mail não confirmado — G4 da
+  // revisão de 12/12): só enxerga o que nasceu junto com ela.
+  const pendingFilters = pendingCreatedAtFilters(session);
+
   if (req.method === 'GET') {
     try {
       const [requests, eligibility] = await Promise.all([
         listTableRows('refund_requests', {
           select:
             'id,order_id,reason,reason_category,flow,phone,status,admin_response,created_at,updated_at',
-          filters: [{ column: 'customer_id', value: session.uid }],
+          filters: [{ column: 'customer_id', value: session.uid }, ...pendingFilters],
           orderBy: 'created_at',
           ascending: false,
         }),
-        loadEligibility(session.uid),
+        loadEligibility(session.uid, pendingFilters),
       ]);
       return ok(res, { requests, eligibility });
     } catch (error) {
@@ -114,6 +122,7 @@ module.exports = async function refundRequestHandler(req, res) {
       filters: [
         { column: 'order_code', value: orderId },
         { column: 'customer_id', value: session.uid },
+        ...pendingFilters,
       ],
     });
     if (!order || order.payment_status !== 'approved') {
@@ -130,6 +139,19 @@ module.exports = async function refundRequestHandler(req, res) {
 
     const proof = (await loadDownloadEvidence([order.id]))[String(order.id)];
     const { flow } = decideRefundFlow({ order, evidence: proof });
+    // A tela mandou uma desistência simples, mas o fluxo agora é suporte (ela
+    // baixou o arquivo, ou o prazo venceu com a aba aberta). Código próprio
+    // (M35): o front recarrega a elegibilidade e troca de formulário, em vez
+    // de repetir o mesmo 400 até virar 429.
+    const sentCategory = String(parsed.data.reasonCategory || '').trim();
+    if (flow === 'support' && (!sentCategory || sentCategory === 'desistencia')) {
+      return fail(res, {
+        status: 400,
+        code: ERROR_CODES.REFUND_FLOW_CHANGED,
+        message: 'Este pedido agora precisa de um pedido de suporte. Conte o que aconteceu.',
+        details: { flow },
+      });
+    }
     const reason = validateRefundReason(flow, parsed.data);
     if (!reason.ok) {
       return fail(res, {

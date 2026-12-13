@@ -119,15 +119,17 @@ function installSupportMocks() {
     // que "ser admin" não basta para mexer no 2º fator.
     ensureAdminSession: () => true,
     ensureStoreSession: () => true,
-    getStaffSession: () => ({ role: 'admin', email: 'admin@teste.com' }),
+    getStaffSession: () => ({ role: 'admin', email: 'admin@teste.com', userId: 'uid-admin' }),
     ADMIN_ROLES: new Set(['admin', 'master']),
     setAdminCorsHeaders: () => {},
     getAdminIdentity: () => 'admin@teste.com',
     safeCompare: (a, b) => String(a) === String(b) && String(a).length > 0,
   });
   securityEvents = installSecurityLoggerMock();
-  installRateLimitPassthrough();
+  rateLimit = installRateLimitPassthrough();
 }
+
+let rateLimit;
 
 function putRequest(value, extra = {}) {
   return {
@@ -156,6 +158,24 @@ afterEach(() => {
 });
 
 describe('gate de reautenticação do adminConfig', () => {
+  // M13 da revisão de 12/12: o balde era por IP e fail-open — uma sessão
+  // roubada trocava de IP para ganhar mais chutes de PIN/TOTP, e com o
+  // contador fora do ar não havia teto.
+  it('o balde do gate é por conta da sessão e fail-closed', async () => {
+    installSettingsStore([
+      {
+        setting_key: 'adminConfig',
+        setting_value: { requireSecondFactor: true, fallbackPin: FALLBACK_PIN },
+      },
+    ]);
+
+    await runHandler(putRequest({ requireSecondFactor: false }));
+
+    const opcoes = rateLimit.mock.calls.find((call) => call[2]?.bucket === 'admin-settings-2fa');
+    expect(opcoes).toBeDefined();
+    expect(opcoes[2]).toMatchObject({ identifier: 'conta:uid-admin', failMode: 'closed' });
+  });
+
   it('R5: plantar um totpSecret INÉDITO exige reautenticação', async () => {
     // Cenário exato do achado: 2FA exigido, PIN cadastrado, totpSecret VAZIO.
     const store = installSettingsStore([

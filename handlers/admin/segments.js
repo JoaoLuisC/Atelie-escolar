@@ -50,6 +50,9 @@ module.exports = async function adminSegmentsHandler(req, res) {
       unsubscribedCount: subscribers.filter((s) => s.unsubscribed_at).length,
       pendingConfirmation: subscribers.filter((s) => !s.confirmed && !s.unsubscribed_at).length,
       byTag: report.byTag,
+      // Achado B31: um lote que falha não derruba o relatório; avisa.
+      incomplete: report.incomplete === true,
+      failedCount: Number(report.failedCount || 0),
       // Não devolvemos a lista bruta de emails — relatório agregado.
       // Para exportar (CSV), criar endpoint dedicado com confirmação.
       generatedAt: new Date().toISOString(),

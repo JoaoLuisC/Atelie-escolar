@@ -30,10 +30,22 @@ let enforceRateLimit;
 let recordSecurityEvent;
 let originalSecret;
 
-async function loginGoogle(body = { accessToken: TOKEN }, method = 'POST') {
+// Origem da própria loja: o login recusa pedido de outro site (M9).
+const ORIGEM_DA_LOJA = 'http://localhost:5173';
+
+async function loginGoogle(
+  body = { accessToken: TOKEN },
+  method = 'POST',
+  origin = ORIGEM_DA_LOJA,
+) {
   const res = createMockRes();
   await handler(
-    { method, body, headers: { 'user-agent': 'vitest', 'x-real-ip': IP }, socket: {} },
+    {
+      method,
+      body,
+      headers: { 'user-agent': 'vitest', 'x-real-ip': IP, ...(origin ? { origin } : {}) },
+      socket: {},
+    },
     res,
   );
   return res;
@@ -129,6 +141,19 @@ describe('login de professor(a) com Google', () => {
     expectApiError(res, { status: 400, code: 'VALIDATION_FAILED' });
     expect(getUser).not.toHaveBeenCalled();
   });
+
+  // M9: login CSRF — outro site abriria sessão com o token Google do atacante
+  // no navegador da vítima.
+  it.each([['https://site-do-atacante.example'], [null]])(
+    'origem %s é 403 antes de conferir o token',
+    async (origin) => {
+      const res = await loginGoogle({ accessToken: TOKEN }, 'POST', origin);
+
+      expectApiError(res, { status: 403, code: 'FORBIDDEN' });
+      expect(getUser).not.toHaveBeenCalled();
+      expect(res.headers['Set-Cookie']).toBeUndefined();
+    },
+  );
 
   it('só aceita POST e passa pelo rate limit próprio', async () => {
     expect((await loginGoogle({}, 'GET')).statusCode).toBe(405);

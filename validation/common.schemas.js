@@ -34,6 +34,13 @@ const MAX_EMAIL_LENGTH = 254;
 const MAX_NAME_LENGTH = 120;
 const MAX_PHONE_LENGTH = 30;
 
+// Código de cupom: o MESMO teto no painel (cadastro), na prévia e no checkout
+// (B14 da revisão de 12/12/2026). O painel aceitava 64 e o checkout cortava em
+// 40, então um cupom de 47 letras nascia impossível de usar — ou, pior, valia o
+// cupom com o código igual ao prefixo. Acima do teto é recusado, nunca cortado.
+// A tela usa a cópia de src/constants/coupon.js; um teste confere que são iguais.
+const COUPON_CODE_MAX_LENGTH = 40;
+
 /** Normaliza texto vindo do cliente antes de persistir. */
 function cleanText(value) {
   return String(value ?? '')
@@ -94,6 +101,7 @@ const clientPrice = z.coerce
 
 module.exports = {
   CONTROL_CHARS_RE,
+  COUPON_CODE_MAX_LENGTH,
   EMAIL_RE,
   MAX_EMAIL_LENGTH,
   MAX_NAME_LENGTH,

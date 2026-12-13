@@ -156,8 +156,11 @@ function ParetoList({ items, limit = 12, getMeta }) {
       {top.map((item) => {
         const curveStyle = CURVE_STYLES[item.curve] || CURVE_STYLES.C;
         const meta = getMeta ? getMeta(item) : null;
+        // A posição é única na curva; o `id` de cliente é o e-mail MASCARADO,
+        // e "pro***@gmail.com" se repete — chave duplicada deixava linha
+        // fantasma ao trocar o período (B20).
         return (
-          <li key={item.id} className="space-y-1">
+          <li key={item.rank ?? item.id} className="space-y-1">
             <div className="flex items-baseline justify-between gap-3 text-sm">
               <span className="flex min-w-0 items-center gap-2">
                 <span

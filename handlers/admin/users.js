@@ -4,7 +4,8 @@ const {
 } = require('../../lib/supabase');
 const { ERROR_CODES } = require('../../lib/http');
 const { getAdminClient } = require('../../services/supabase-auth');
-const { getStoreOwnerId } = require('../../lib/store-owner');
+const { getStoreOwnerId, sameUserId } = require('../../lib/store-owner');
+const { revokeStaffSessions } = require('../../lib/admin-session');
 const { parse } = require('../../validation');
 const { userUpdateSchema, uuidId } = require('../../validation/admin.schemas');
 
@@ -66,8 +67,37 @@ function storeOwnerLocked(action) {
   };
 }
 
+// Comparação sem caixa (B27): o id gravado em MAIÚSCULAS fazia esta trava
+// deixar de reconhecer a dona.
 async function isStoreOwner(id) {
-  return (await getStoreOwnerId()) === String(id);
+  return sameUserId(await getStoreOwnerId(), id);
+}
+
+// 23503 = foreign_key_violation: products.seller_id é ON DELETE RESTRICT.
+function isForeignKeyViolation(error) {
+  return error?.details?.code === '23503' || error?.code === '23503';
+}
+
+// Professora com material cadastrado não pode sumir nem deixar de ser
+// professora: products.seller_id é RESTRICT (o DELETE falhava com 500 depois
+// do ban) e, rebaixada, os produtos dela continuavam à venda sem dona em
+// nenhuma tela (M24 da revisão de 12/12).
+async function sellerHasProducts(id) {
+  const row = await getTableRow('products', {
+    select: 'id',
+    filters: [{ column: 'seller_id', value: id }],
+  });
+  return Boolean(row);
+}
+
+function sellerProductsLocked(action) {
+  return {
+    error: {
+      status: 409,
+      code: ERROR_CODES.CONFLICT,
+      message: `Esta professora tem materiais cadastrados e não pode ${action}. Passe os produtos para outra professora (ou exclua-os) antes.`,
+    },
+  };
 }
 
 function formatUsers(usersRows, statsByEmail) {
@@ -90,17 +120,26 @@ function formatUsers(usersRows, statsByEmail) {
     .filter((user) => !isPrivileged(user.role));
 }
 
+// Sem `limit`, as duas leituras paravam nas 1000 linhas do PostgREST: clientes
+// depois da milésima sumiam da lista e as compras de cada um eram contadas só
+// nos 1000 pedidos mais recentes (G8). Com o teto explícito, `listTableRows`
+// pagina até ele.
+const PROFILES_LIMIT = 20000;
+const ORDERS_LIMIT = 20000;
+
 async function listUsers() {
   const [profilesRows, ordersRows] = await Promise.all([
     listTableRows('profiles', {
       select: 'id,email,display_name,role,provider,created_at',
       orderBy: 'created_at',
       ascending: false,
+      limit: PROFILES_LIMIT,
     }),
     listTableRows('orders', {
       select: 'customer_email,total_amount,payment_status,completed_at,created_at',
       orderBy: 'created_at',
       ascending: false,
+      limit: ORDERS_LIMIT,
     }),
   ]);
 
@@ -131,8 +170,9 @@ async function updateUser(body) {
 
   const { id, ...fields } = parsed.data;
 
+  // display_name e provider também: são o "antes" da auditoria (achado B4).
   const existing = await getTableRow('profiles', {
-    select: 'id,email,role',
+    select: 'id,email,role,display_name,provider',
     filters: [{ column: 'id', value: id }],
   });
 
@@ -157,6 +197,10 @@ async function updateUser(body) {
   if (payload.role && payload.role !== 'SELLER' && (await isStoreOwner(id))) {
     return storeOwnerLocked('deixar de ser professora');
   }
+  const wasSeller = String(existing.role || '').toUpperCase() === 'SELLER';
+  if (payload.role && payload.role !== 'SELLER' && wasSeller && (await sellerHasProducts(id))) {
+    return sellerProductsLocked('deixar de ser professora');
+  }
   if (fields.provider !== undefined) payload.provider = fields.provider;
 
   try {
@@ -167,7 +211,14 @@ async function updateUser(body) {
     }
     throw error;
   }
-  return { status: 200, body: {} };
+  // Papel mudou: o cookie antigo já cai pela conferência do papel
+  // (lib/admin-session.js); subir a versão garante que ele não volte a valer
+  // se o papel for restaurado antes das 8h (M11). Best-effort.
+  if (payload.role && String(existing.role || '').toUpperCase() !== payload.role) {
+    await revokeStaffSessions(id);
+  }
+  // Rebaixar uma professora agora registra que ela ERA SELLER (achado B4).
+  return { status: 200, body: {}, audit: { before: existing, after: payload } };
 }
 
 async function deleteUser(rawId) {
@@ -194,13 +245,19 @@ async function deleteUser(rawId) {
 
   if (await isStoreOwner(id)) return storeOwnerLocked('perder o acesso');
 
+  // Antes de qualquer escrita (M24): com produto ligado à conta, o DELETE de
+  // profiles bate no RESTRICT depois do ban, e a pessoa ficava banida por
+  // ~100 anos com o perfil intacto e um 500 genérico na tela.
+  if (await sellerHasProducts(id)) return sellerProductsLocked('perder o acesso');
+
   // REVOGAR = impedir o login, não só sumir da lista (ACH-07 de 05/10). Apagar
   // só `profiles` deixava a conta de auth.users intacta: a pessoa continuava
   // entrando (sem papel), e o próximo checkout com o mesmo e-mail falhava ao
   // provisionar ("e-mail já existe"). O ban vem ANTES e falha fechado — sem ele,
   // nada é apagado. Não usamos deleteUser: ele é irreversível e cascateia
   // (user_products, orders.customer_id), e os pedidos da pessoa precisam ficar.
-  // Sessões já abertas (cookie de 8h, lib/customer-session.js) expiram sozinhas.
+  // A sessão de equipe cai na próxima requisição (perfil apagado, ver
+  // lib/admin-session.js); a de cliente (cookie de 8h) expira sozinha.
   const admin = getAdminClient();
   if (!admin) {
     throw new Error('Supabase Admin API não configurada');
@@ -213,8 +270,23 @@ async function deleteUser(rawId) {
     throw banError;
   }
 
-  await deleteFromTable('profiles', { id: `eq.${id}` });
-  return { status: 200, body: {} };
+  try {
+    await deleteFromTable('profiles', { id: `eq.${id}` });
+  } catch (error) {
+    // O perfil ficou: desfaz o ban, senão a pessoa fica trancada fora sem
+    // ter sido revogada de fato (produto criado entre a checagem e aqui, por
+    // exemplo).
+    if (!banError) {
+      const { error: unbanError } = await admin.auth.admin.updateUserById(id, {
+        ban_duration: 'none',
+      });
+      if (unbanError) error.unbanFailed = String(unbanError.message || unbanError);
+    }
+    if (isForeignKeyViolation(error)) return sellerProductsLocked('perder o acesso');
+    throw error;
+  }
+  // Só o papel: o e-mail não entra na trilha (achado M21).
+  return { status: 200, body: {}, audit: { before: { role: existing.role }, after: null } };
 }
 
 module.exports = createAdminResourceHandler({

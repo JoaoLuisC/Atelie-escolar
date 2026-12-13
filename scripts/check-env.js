@@ -182,24 +182,32 @@ const VARS = [
   { name: 'SMTP_HOST', scope: 'production', why: 'lib/email-sender.js' },
   { name: 'SMTP_USER', scope: 'production', why: 'lib/email-sender.js' },
   { name: 'SMTP_PASS', scope: 'production', why: 'lib/email-sender.js' },
+  // Achado M44 (revisão 12/12): era só aviso, e a doc a chamava de opcional.
+  // Com o Resend, SMTP_USER é o literal `resend`: sem SMTP_FROM o remetente
+  // virava `<resend>` e o provedor recusava TUDO — confirmação de pedido,
+  // newsletter, código de login do admin. Exigida em produção, com `@`.
+  {
+    name: 'SMTP_FROM',
+    scope: 'production',
+    format: 'email-from',
+    why: 'lib/email-sender.js — remetente; sem ela os e-mails são recusados pelo provedor',
+  },
 
   // — CORS. Deixou de ser aviso em 01/09/2026: `lib/express-app.js` agora
   //   RECUSA subir sem esta variável fora de dev/test, então um deploy sem ela
   //   quebra no boot em vez de herdar o default de dev (que aceita qualquer
   //   localhost COM credenciais). O gate aqui é o que transforma isso em erro
-  //   de build, antes de virar erro de runtime. —
+  //   de build, antes de virar erro de runtime. Achado B5 (revisão 12/12): o
+  //   runtime exige a variável também em PREVIEW, então o gate é 'core' — com
+  //   'production', um `vercel deploy` de preview passava no build e todo
+  //   /api/* respondia 500. —
   {
     name: 'CORS_ORIGINS',
-    scope: 'production',
+    scope: 'core',
     why: 'lib/express-app.js — sem ela o boot falha fora de development/test',
   },
 
   // — Avisos: têm default no código, mas o default raramente é o desejado —
-  {
-    name: 'SMTP_FROM',
-    scope: 'advisory',
-    why: 'default cai no SMTP_USER (domínio não verificado)',
-  },
   { name: 'APP_ENV', scope: 'advisory', why: 'define o gate de fail-closed dos segredos' },
   {
     name: 'SUPABASE_STORAGE_BUCKET',
@@ -247,6 +255,12 @@ function checkFormat(spec, value, env) {
 
   if (spec.format === 'https' && !value.startsWith('https://')) {
     return 'deve começar com https://';
+  }
+
+  // Remetente: `contato@dominio` ou `"Nome" <contato@dominio>`. Sem `@` o
+  // provedor recusa o envio (achado M44).
+  if (spec.format === 'email-from' && !/[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+/.test(value)) {
+    return 'deve conter um endereço de e-mail (ex.: "Ateliê da Escola" <contato@seudominio.com>)';
   }
 
   if (spec.format === 'app-url') {

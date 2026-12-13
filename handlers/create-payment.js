@@ -40,11 +40,12 @@ const log = createLogger('create-payment');
 
 /**
  * Reserva um uso do cupom de forma atômica. A RPC devolve o novo `used_count`,
- * ou null quando o cupom já bateu `max_uses` (ou não existe).
+ * ou null quando recusa: cupom inexistente, inativo, fora da validade, esgotado,
+ * no limite da cliente ou sem a meta de compras.
  *
- * @returns {Promise<boolean>} true se o uso foi efetivamente reservado.
- *   Fail-closed: qualquer erro de rede/RPC devolve false (sem desconto), em vez
- *   de conceder desconto sem contabilizar.
+ * @returns {Promise<'claimed'|'exhausted'|'error'>} 'claimed' só quando o uso
+ *   foi efetivamente reservado. Fail-closed: recusa ou erro de rede/RPC nunca
+ *   concede desconto sem contabilizar.
  */
 async function claimCouponUsage(couponId, customerKey) {
   try {
@@ -56,8 +57,15 @@ async function claimCouponUsage(couponId, customerKey) {
 
     // PostgREST devolve o escalar da função (ou null). Alguns proxies embrulham
     // em array de uma posição — normalizamos os dois formatos.
+    //
+    // SÓ um inteiro positivo (o novo `used_count`) é reserva (G1 da revisão de
+    // 12/12/2026). A versão anterior testava `Number.isFinite(Number(value))`,
+    // e `Number(null)` é 0: a RECUSA da RPC (cupom esgotado, limite por
+    // cliente, meta de compras) virava "reservado" e o desconto saía.
     const value = Array.isArray(result) ? result[0] : result;
-    return Number.isFinite(Number(value)) ? 'claimed' : 'exhausted';
+    return typeof value === 'number' && Number.isInteger(value) && value > 0
+      ? 'claimed'
+      : 'exhausted';
   } catch (err) {
     // Timeout DEPOIS do commit reservaria um uso que ninguém devolve (sem
     // pedido, o cron não o enxerga): logar para reconciliação e responder
@@ -315,6 +323,16 @@ module.exports = async function createPaymentHandler(req, res) {
       }
 
       const price = Number(product.price || 0);
+      // Produto sem preço (menos de 1 centavo) não vai para o Mercado Pago (B15):
+      // sozinho, o pedido de R$ 0 nunca seria entregue; num carrinho misto,
+      // dependeria de o MP aceitar `unit_price` 0.
+      if (toCentsOrZero(price) < 1) {
+        return fail(res, {
+          status: 400,
+          code: ERROR_CODES.VALIDATION_FAILED,
+          message: `Produto ${product.name} não está disponível`,
+        });
+      }
       subtotalCents += toCentsOrZero(price) * quantity;
 
       validatedItems.push({
@@ -331,6 +349,7 @@ module.exports = async function createPaymentHandler(req, res) {
 
     // Validação server-side de cupom (regra G6 — nunca confiar no client).
     let appliedCouponCode = null;
+    let appliedCouponId = null;
     let discountAmount = 0;
     let eligibleItemIds = null; // null = cupom não-restrito (todos elegíveis)
 
@@ -342,11 +361,20 @@ module.exports = async function createPaymentHandler(req, res) {
         ? await couponHelpers.validateCouponAudience(coupon, {
             uid: sessionUid,
             email: customerData.email,
+            pending: session?.pending === true,
           })
         : state;
 
       if (!audienceState.ok) {
         return fail(res, { status: 422, code: audienceState.code, message: audienceState.message });
+      }
+
+      // O limite por cliente rodava só na prévia (G1): um POST direto passava
+      // por cima dele. A RPC abaixo continua sendo a conta canônica, sob lock;
+      // esta triagem é o que dá a mensagem certa antes de reservar.
+      const limitState = await couponHelpers.validateCouponCustomerLimit(coupon, couponCustomerKey);
+      if (!limitState.ok) {
+        return fail(res, { status: 422, code: limitState.code, message: limitState.message });
       }
 
       const { eligible, restricted } = couponHelpers.buildEligibleSet(
@@ -407,6 +435,7 @@ module.exports = async function createPaymentHandler(req, res) {
       claimedCouponCustomerKey = couponCustomerKey;
       discountAmount = previewDiscount;
       appliedCouponCode = coupon.code;
+      appliedCouponId = coupon.id;
       if (restricted) {
         eligibleItemIds = new Set(eligible.map((item) => item.id));
       }
@@ -439,25 +468,30 @@ module.exports = async function createPaymentHandler(req, res) {
       payment_status: 'pending',
       attribution_data: attributionData,
       coupon_code: appliedCouponCode,
+      // O cron e o trigger acham o cupom por aqui, não pelo código (B13).
+      coupon_id: appliedCouponId,
       coupon_customer_key: appliedCouponCode ? couponCustomerKey : null,
       discount_amount: discountAmountApplied,
       // Prova do aceite da caixa de ciência (o schema já recusou sem ele).
       download_terms_accepted_at: new Date().toISOString(),
     });
 
-    // Gravamos os items com o preço **original** (sem o desconto rateado).
-    // O total do pedido (`orders.total_amount`) já reflete o desconto.
-    // Isso preserva o histórico para Curva ABC e relatórios por produto.
+    // `unit_price`/`total_price` guardam o preço **original** (sem o desconto
+    // rateado): é o histórico da Curva ABC e dos relatórios por produto.
+    // `charged_total` é o que o item custou DE FATO, com o desconto rateado —
+    // o mesmo valor que foi para a preferência (B7). A soma dos `charged_total`
+    // é `orders.total_amount`, e é ela que a receita da professora soma.
     // INSERT em lote (array) em vez de N INSERTs sequenciais.
     await insertIntoTable(
       'order_items',
-      validatedItems.map((item) => ({
+      validatedItems.map((item, index) => ({
         order_id: createdOrder.id,
         product_id: item.id,
         product_name: item.title,
         unit_price: item.price,
         quantity: item.quantity,
         total_price: item.price * item.quantity,
+        charged_total: toReais(toCentsOrZero(itemsForMP[index].price) * item.quantity),
       })),
     );
 

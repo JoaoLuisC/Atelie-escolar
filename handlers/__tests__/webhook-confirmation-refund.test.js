@@ -84,7 +84,7 @@ function arrange({ mpPayment = payment(), order = baseOrder(), tokens = [], prov
     download_tokens: tokens,
   });
   installSupabaseMock(store);
-  installSecurityLoggerMock();
+  const security = installSecurityLoggerMock();
 
   const recordEvent = vi.fn(async () => {});
   installModuleMock('../../lib/analytics-events', { recordEvent });
@@ -104,7 +104,9 @@ function arrange({ mpPayment = payment(), order = baseOrder(), tokens = [], prov
 
   return {
     store,
+    security,
     recordEvent,
+    ensureCustomerAccountFromCheckout,
     sendOrderConfirmation,
     markCartsRecovered,
     handler: loadHandler('../webhook.js'),
@@ -247,5 +249,173 @@ describe('estorno e chargeback', () => {
     await handler(webhookRequest('req-2'), createMockRes());
 
     expect(recordEvent).toHaveBeenCalledTimes(1);
+  });
+
+  it('estorno da cobrança DUPLICADA não revoga o pedido pago pelo outro pagamento (M1)', async () => {
+    // O pedido foi aprovado pelo MP-1; a loja estornou o MP-2 (a cliente pagou
+    // duas vezes). Sem `payment_id` no select do pedido, a guarda nunca via o
+    // valor e o pedido válido perdia os links. O banco falso agora respeita o
+    // select: tirar `payment_id` de loadOrder quebra este teste.
+    const { handler, store, recordEvent } = arrange({
+      mpPayment: payment({ id: 'MP-2', status: 'refunded' }),
+      order: baseOrder({ status: 'completed', payment_status: 'approved', payment_id: 'MP-1' }),
+      tokens: [token()],
+    });
+    const res = createMockRes();
+
+    await handler(webhookRequest(), res);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.message).toMatch(/another payment/i);
+    const pedido = store.rows('orders')[0];
+    expect(pedido.payment_status).toBe('approved');
+    expect(pedido.status).toBe('completed');
+    expect(store.rows('download_tokens')[0].used).toBe(false);
+    expect(recordEvent).not.toHaveBeenCalled();
+  });
+
+  it('o UPDATE do estorno também exige que o pagamento seja o do pedido (M1)', async () => {
+    const { handler, store } = arrange({
+      mpPayment: payment({ status: 'refunded' }),
+      order: baseOrder({ status: 'completed', payment_status: 'approved', payment_id: 'MP-1' }),
+      tokens: [token()],
+    });
+
+    await handler(webhookRequest(), createMockRes());
+
+    // A guarda de cima lê o pedido ANTES; entre a leitura e a escrita outro
+    // pagamento pode ter aprovado. O filtro atômico fecha essa janela.
+    const [, filtros] = store.callsFor(store.spies.updateTable, 'orders')[0];
+    expect(filtros).toMatchObject({
+      payment_status: 'eq.approved',
+      or: '(payment_id.is.null,payment_id.eq.MP-1)',
+    });
+    expect(store.rows('orders')[0].payment_status).toBe('refunded');
+  });
+});
+
+describe('efeitos da aprovação que ficaram pela metade (M5)', () => {
+  const haTresMinutos = () => new Date(Date.now() - 3 * 60_000).toISOString();
+
+  it('reentrega refaz conta, e-mail e evento quando quem aprovou caiu antes de terminar', async () => {
+    // Pedido aprovado há 3 min, com token, mas SEM a marca de efeitos: a
+    // requisição que aprovou morreu (504) antes do e-mail.
+    const { handler, store, recordEvent, sendOrderConfirmation } = arrange({
+      order: baseOrder({
+        status: 'completed',
+        payment_status: 'approved',
+        payment_id: 'MP-1',
+        completed_at: haTresMinutos(),
+      }),
+      tokens: [token()],
+    });
+
+    await handler(webhookRequest('req-1'), createMockRes());
+    await handler(webhookRequest('req-2'), createMockRes());
+
+    expect(sendOrderConfirmation).toHaveBeenCalledTimes(1);
+    expect(recordEvent).toHaveBeenCalledTimes(1);
+    expect(recordEvent.mock.calls[0][0].eventName).toBe('payment_approved');
+    expect(store.rows('orders')[0].first_approval_processed_at).toEqual(expect.any(String));
+  });
+
+  it('não refaz enquanto a requisição que aprovou ainda pode estar rodando', async () => {
+    const { handler, sendOrderConfirmation } = arrange({
+      order: baseOrder({
+        status: 'completed',
+        payment_status: 'approved',
+        payment_id: 'MP-1',
+        completed_at: new Date().toISOString(),
+      }),
+      tokens: [token()],
+    });
+
+    await handler(webhookRequest(), createMockRes());
+
+    expect(sendOrderConfirmation).not.toHaveBeenCalled();
+  });
+
+  it('não refaz quando a marca já existe', async () => {
+    const { handler, sendOrderConfirmation, recordEvent } = arrange({
+      order: baseOrder({
+        status: 'completed',
+        payment_status: 'approved',
+        payment_id: 'MP-1',
+        completed_at: haTresMinutos(),
+        first_approval_processed_at: haTresMinutos(),
+      }),
+      tokens: [token()],
+    });
+
+    await handler(webhookRequest(), createMockRes());
+
+    expect(sendOrderConfirmation).not.toHaveBeenCalled();
+    expect(recordEvent).not.toHaveBeenCalled();
+  });
+
+  it('a primeira aprovação grava a marca no fim', async () => {
+    const { handler, store } = arrange();
+
+    await handler(webhookRequest(), createMockRes());
+
+    expect(store.rows('orders')[0].first_approval_processed_at).toEqual(expect.any(String));
+  });
+});
+
+describe('notificação IPN legada (B35)', () => {
+  it('responde 200 sem registrar ataque nem consultar o pagamento', async () => {
+    const { handler, store, security } = arrange();
+    const res = createMockRes();
+
+    await handler(
+      {
+        method: 'POST',
+        headers: { 'user-agent': 'MercadoPago Feed v2.0 payment' },
+        query: { topic: 'payment', id: 'MP-1' },
+        body: {},
+      },
+      res,
+    );
+
+    expect(res.statusCode).toBe(200);
+    expect(security.recordSecurityEvent).not.toHaveBeenCalled();
+    expect(store.rows('orders')[0].payment_status).toBe('pending');
+  });
+
+  it('sem assinatura e sem `topic` continua sendo 401 com evento', async () => {
+    const { handler, security } = arrange();
+    const res = createMockRes();
+
+    await handler(
+      {
+        method: 'POST',
+        headers: { 'user-agent': 'curl' },
+        body: { type: 'payment', data: { id: 'MP-1' } },
+      },
+      res,
+    );
+
+    expect(res.statusCode).toBe(401);
+    expect(security.recordSecurityEvent.mock.calls[0][0].eventName).toBe(
+      'webhook_invalid_signature',
+    );
+  });
+
+  it('`topic` com `type` (formato webhook) sem assinatura NÃO é tratado como IPN', async () => {
+    const { handler, security } = arrange();
+    const res = createMockRes();
+
+    await handler(
+      {
+        method: 'POST',
+        headers: {},
+        query: { topic: 'payment' },
+        body: { type: 'payment', data: { id: 'MP-1' } },
+      },
+      res,
+    );
+
+    expect(res.statusCode).toBe(401);
+    expect(security.recordSecurityEvent).toHaveBeenCalled();
   });
 });

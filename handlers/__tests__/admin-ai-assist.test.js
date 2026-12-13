@@ -80,6 +80,7 @@ describe('admin/ai-assist', () => {
   it.each([
     ['AI_QUOTA', 429, 'RATE_LIMITED'],
     ['AI_NOT_CONFIGURED', 503, 'SERVICE_UNAVAILABLE'],
+    ['AI_TIMEOUT', 503, 'SERVICE_UNAVAILABLE'],
     ['AI_FAILED', 503, 'SERVICE_UNAVAILABLE'],
   ])('%s vira %s com mensagem amigável', async (aiCode, status, code) => {
     runAiAssist.mockRejectedValueOnce(Object.assign(new Error('x'), { code: aiCode }));

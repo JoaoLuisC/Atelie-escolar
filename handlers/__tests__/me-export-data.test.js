@@ -48,6 +48,12 @@ function installSupabase() {
         coupon_code: 'BEMVINDO',
         created_at: '2026-08-01T10:00:00.000Z',
         completed_at: '2026-08-01T10:05:00.000Z',
+        customer_name: 'Ana Lima',
+        customer_email: TITULAR.email,
+        customer_cpf: '123.456.789-00',
+        customer_phone: '(11) 98888-7777',
+        attribution_data: { utm_source: 'instagram' },
+        download_terms_accepted_at: '2026-08-01T10:01:00.000Z',
       },
       // O pedido da OUTRA cliente. Nenhuma asserção positiva pode alcançá-lo.
       {
@@ -82,6 +88,56 @@ function installSupabase() {
         created_at: '2026-08-01T10:05:00.000Z',
       },
     ],
+    download_logs: [
+      {
+        order_id: 1,
+        product_id: 'p1',
+        token: 'TOKEN-SECRETO-DA-ANA',
+        ip_address: '200.100.50.25',
+        user_agent: 'Firefox da Ana',
+        downloaded_at: '2026-08-04T12:00:00.000Z',
+      },
+      {
+        order_id: 2,
+        product_id: 'p9',
+        token: 'TOKEN-DA-BRUNA',
+        ip_address: '10.9.9.9',
+        user_agent: 'Chrome da Bruna',
+        downloaded_at: '2026-08-04T13:00:00.000Z',
+      },
+    ],
+    analytics_events: [
+      {
+        order_id: 1,
+        event_name: 'payment_approved',
+        properties: { value: 89.9 },
+        source: 'webhook',
+        created_at: '2026-08-01T10:05:00.000Z',
+      },
+      {
+        order_id: 2,
+        event_name: 'payment_approved',
+        properties: { value: 199.9 },
+        source: 'webhook',
+        created_at: '2026-08-02T10:05:00.000Z',
+      },
+    ],
+    email_sent_log: [
+      {
+        email: TITULAR.email,
+        kind: 'order_confirmation',
+        status: 'sent',
+        sent_at: '2026-08-01T10:06:00.000Z',
+        created_at: '2026-08-01T10:06:00.000Z',
+      },
+      {
+        email: OUTRA.email,
+        kind: 'order_confirmation',
+        status: 'sent',
+        sent_at: '2026-08-02T10:06:00.000Z',
+        created_at: '2026-08-02T10:06:00.000Z',
+      },
+    ],
     email_subscribers: [
       {
         id: 7,
@@ -90,6 +146,8 @@ function installSupabase() {
         confirmed_at: '2026-07-01T00:00:00.000Z',
         unsubscribed_at: null,
         created_at: '2026-06-30T00:00:00.000Z',
+        source: 'footer',
+        attribution_data: { utm_campaign: 'volta-as-aulas' },
       },
       { id: 8, email: OUTRA.email, confirmed: true, created_at: '2026-06-30T00:00:00.000Z' },
     ],
@@ -102,6 +160,7 @@ function installSupabase() {
         reminder_sent_at: null,
         created_at: '2026-08-10T00:00:00.000Z',
         updated_at: '2026-08-10T00:00:00.000Z',
+        attribution_data: { utm_source: 'google' },
       },
       { email: OUTRA.email, items: [], total_amount: 99, created_at: '', updated_at: '' },
     ],
@@ -307,6 +366,89 @@ describe('me-export-data · perfil e devoluções', () => {
       primeiroDownloadEm: null,
       downloads: 0,
     });
+  });
+});
+
+describe('me-export-data · o dossiê completo (achado M22)', () => {
+  it('cada pedido traz os dados do comprador, a atribuição e o aceite dos termos', async () => {
+    const res = await exportar();
+
+    expect(res.body.pedidos[0]).toMatchObject({
+      comprador: {
+        nome: 'Ana Lima',
+        email: TITULAR.email,
+        cpf: '123.456.789-00',
+        telefone: '(11) 98888-7777',
+      },
+      atribuicao: { utm_source: 'instagram' },
+      termosDeDownloadAceitosEm: '2026-08-01T10:01:00.000Z',
+    });
+  });
+
+  it('traz os registros de download (IP, navegador, data) sem o token, e só os dela', async () => {
+    // É a prova que a loja usa numa devolução: a titular tem direito de vê-la.
+    const res = await exportar();
+
+    expect(res.body.pedidos[0].registrosDeDownload).toEqual([
+      {
+        produto: 'Apostila',
+        ip: '200.100.50.25',
+        navegador: 'Firefox da Ana',
+        baixadoEm: '2026-08-04T12:00:00.000Z',
+      },
+    ]);
+    const select = store.helpers.listTableRows.mock.calls.find(
+      (args) => args[0] === 'download_logs',
+    )[1].select;
+    expect(select.split(',')).not.toContain('token');
+    const serializado = JSON.stringify(res.body);
+    expect(serializado).not.toContain('TOKEN-SECRETO-DA-ANA');
+    expect(serializado).not.toContain('Chrome da Bruna');
+  });
+
+  it('traz os eventos de analytics ligados aos pedidos dela', async () => {
+    const res = await exportar();
+
+    expect(res.body.pedidos[0].eventos).toEqual([
+      {
+        evento: 'payment_approved',
+        propriedades: { value: 89.9 },
+        origem: 'webhook',
+        em: '2026-08-01T10:05:00.000Z',
+      },
+    ]);
+    expect(JSON.stringify(res.body)).not.toContain('199.9');
+    expect(res.body.naoIncluido.analytics).toMatch(/ligados aos seus pedidos/);
+  });
+
+  it('traz os e-mails enviados para o endereço da conta, e só para ele', async () => {
+    const res = await exportar();
+
+    expect(res.body.emailsEnviados).toEqual([
+      {
+        tipo: 'order_confirmation',
+        situacao: 'sent',
+        enviadoEm: '2026-08-01T10:06:00.000Z',
+        registradoEm: '2026-08-01T10:06:00.000Z',
+      },
+    ]);
+  });
+
+  it('traz origem e atribuição da newsletter e dos carrinhos', async () => {
+    const res = await exportar();
+
+    expect(res.body.newsletter).toMatchObject({
+      origem: 'footer',
+      atribuicao: { utm_campaign: 'volta-as-aulas' },
+    });
+    expect(res.body.carrinhosAbandonados[0].atribuicao).toEqual({ utm_source: 'google' });
+  });
+
+  it('a devolução aponta para o CÓDIGO do pedido, não para o id interno', async () => {
+    const res = await exportar();
+
+    expect(res.body.solicitacoesDeDevolucao[0].pedido).toBe('PED-001');
+    expect(res.body.solicitacoesDeDevolucao[0]).not.toHaveProperty('pedidoId');
   });
 });
 

@@ -121,12 +121,15 @@ público (`lib/coupons.js`, `validateCouponAudience`) e um limite opcional de us
 | `customers`           | Quem está logado                                                                                    |
 | `new_customers`       | Sem pedido aprovado — procurado pela conta (`customer_id`) e pelo e-mail sem diferenciar maiúsculas |
 | `returning_customers` | Com pelo menos um pedido aprovado (mesma busca)                                                     |
-| `emails`              | Só os e-mails da lista do cupom                                                                     |
+| `emails`              | Só os e-mails da lista do cupom, com o e-mail da conta já confirmado                                |
 | `purchase_milestone`  | Recompensa: a cada N compras aprovadas da conta, um uso (N = `purchases_required`)                  |
 
 O `validate-coupon` só antecipa a resposta; quem decide é o `create-payment`, que confere o público
-de novo e reserva o uso global e o individual na mesma transação (`increment_coupon_usage`). As
-datas do cupom são de Brasília: o início vale desde 00:00 e o fim até 23:59:59.
+e o limite por cliente de novo e reserva o uso global e o individual na mesma transação
+(`increment_coupon_usage`). "Primeira compra" vale 1 uso por cliente mesmo sem limite gravado. Na
+conta criada no próprio checkout (e-mail ainda não confirmado), compras de outro cadastro com o
+mesmo e-mail não contam como "já comprou". As datas do cupom são de Brasília: o início vale desde
+00:00 e o fim até 23:59:59.
 
 ---
 
@@ -147,7 +150,8 @@ flowchart TD
     B5 --> D[Polling a cada 4 s - até 150 tentativas<br/>POST /api/verify-payment orderId + email]
     D --> D1{paymentStatus}
     D1 -->|approved| E[Limpa carrinho<br/>/downloads?order=X&success=1]
-    D1 -->|rejected / cancelled| F[Toast de erro, polling para]
+    D1 -->|rejected / cancelled| F[Aviso para tentar outro cartão ou Pix<br/>polling e link continuam; botão Começar novo pedido]
+    F --> D
     D1 -->|pending| D
     D1 -->|limite| G[Cliente confere depois em /downloads]
 
@@ -164,15 +168,19 @@ da loja fica esperando e, quando o pagamento é aprovado, vai sozinha para os do
 - Duas portas confirmam o pagamento: o webhook (seção 5) e o `verify-payment` do polling, que
   consulta o Mercado Pago (`payment.search` por `external_reference`) quando o pedido ainda está
   pendente. As duas fazem a mesma coisa na primeira aprovação: tokens de download, conta do
-  comprador e e-mail de confirmação. Sem webhook (dev sem túnel, atraso em produção), o polling
-  cobre.
+  comprador e e-mail de confirmação (`lib/order-approval.js`). Se a requisição que aprovou cair no
+  meio, a próxima chamada termina o que faltou (`orders.first_approval_processed_at`). Sem webhook
+  (dev sem túnel, atraso em produção), o polling cobre.
 - O `verify-payment` exige o par `order_code` + e-mail (comparação em tempo constante); par errado
   → 404 e evento de segurança.
 - Erros de rede no polling aumentam o intervalo (backoff de 15 s até 5 min) em vez de martelar o
   servidor.
 - Cupom reservado e não pago em 2 h volta a ficar disponível (`release_stale_coupon_reservations`).
-- O evento `purchase` (GA4 + Pixel) só dispara em `/downloads`, com o pagamento confirmado, uma vez
-  por pedido (`trackPurchaseOnce`).
+  A preferência do Mercado Pago expira em 60 min, antes disso; Pix ou boleto gerado nesse prazo e
+  pago depois reconta o uso, e passar do teto vira evento `coupon_limit_exceeded_late_payment`.
+- O evento `purchase` (GA4 + Pixel) só dispara em `/downloads`, com o pagamento confirmado, na volta
+  da compra (`success=1`, volta do MP ou aprovação vista ao vivo), uma vez por pedido
+  (`trackPurchaseOnce`, com marca no localStorage e `eventID` no Pixel).
 
 ---
 
@@ -199,14 +207,15 @@ sequenceDiagram
         API-->>MP: 200 sem aprovar
     end
     alt Aprovado e reconciliado
-        API->>DB: UPDATE atômico: só !approved → approved<br/>status completed, completed_at, payment_id
+        API->>DB: UPDATE atômico: só pending/rejected/cancelled → approved<br/>status completed, completed_at, payment_id
         API->>DB: download_tokens em lote - 32 bytes, +72 h
         API->>API: 1ª aprovação: cria conta do comprador<br/>+ e-mail de confirmação do pedido
+        API->>DB: outro pagamento já tinha aprovado:<br/>security_events duplicate_payment_approved
     end
     alt Rejeitado ou cancelado
-        API->>DB: payment_status rejected/cancelled, status failed<br/>só se ainda não aprovado
+        API->>DB: payment_status rejected/cancelled, status failed<br/>só se ainda em aberto
     end
-    alt Estorno ou chargeback de pedido aprovado
+    alt Estorno ou chargeback do pagamento que aprovou o pedido
         API->>DB: payment_status refunded/charged_back, status refunded<br/>tokens queimados
     end
     API-->>MP: 200
@@ -279,7 +288,7 @@ flowchart TD
     C1 -->|não| C2[404]
     C1 -->|sim| C3{Já há uma aberta?}
     C3 -->|sim, ou corrida no índice único| C4[200 alreadyRequested]
-    C3 -->|não| R[lib/refund-policy.js decide o fluxo<br/>download_logs + completed_at]
+    C3 -->|não| R[lib/refund-policy.js decide o fluxo<br/>download_tokens + download_logs + completed_at]
     R --> R1{motivo válido p/ o fluxo?}
     R1 -->|não| R2[400 VALIDATION_FAILED]
     R1 -->|sim| C5[201 refund_requests<br/>flow, categoria, first_download_at, download_count]
@@ -295,8 +304,9 @@ pedido: "Desistir da compra" (confirmação, motivo e telefone opcionais) ou "Pe
 devolução" (aviso com a data do download ou do fim do prazo, categoria e descrição).
 
 **Sistema.** O fluxo é decidido **no servidor** (`lib/refund-policy.js`), nunca pelo front. A prova
-de download junta duas fontes: `download_tokens.used = true` (canônica — o token é carimbado num
-claim atômico antes da entrega) e `download_logs` (gravado depois, best-effort; dá o IP). Vale o
+de download junta duas fontes: `download_tokens.download_count`/`first_used_at` (canônica — o
+token é carimbado num claim atômico antes da entrega, e a contagem sobrevive à reemissão do link) e
+`download_logs` (gravado depois, best-effort; dá o IP). Vale o
 maior dos dois, e a primeira data é a mais antiga. O prazo de 7 dias conta de `completed_at`. A
 prova vai gravada na solicitação. Se a tela não conseguir carregar a elegibilidade, o botão fica
 desabilitado com "Tentar de novo" — ela nunca chuta "desistência" para quem já baixou; o recibo
@@ -339,8 +349,6 @@ texto puro, com os links preservados como "texto (url)"; o `List-Unsubscribe` ap
   `REACTIVATION_DAYS_MIN/MAX` (90/180).
 - Sem SMTP configurado (`SMTP_HOST/USER/PASS`), o envio registra `skipped` e o fluxo segue: e-mail
   nunca bloqueia checkout nem entrega.
-- `POST /api/send-confirmation-email` reenvia a confirmação; o destinatário é sempre o e-mail
-  gravado no pedido.
 
 Quando um pedido é aprovado (webhook ou `verify-payment`), os carrinhos em aberto do mesmo
 e-mail ganham `recovered_at` (`lib/cart-recovery.js`) e o cron não manda mais o lembrete.
@@ -354,7 +362,7 @@ flowchart TD
     A[Formulário no rodapé ou popup] --> B[POST /api/subscribe<br/>email, source, attribution]
     B --> C{Já existe?}
     C -->|confirmado e ativo| C1[Já inscrito - idempotente]
-    C -->|descadastrado| C2[Reativa com novo token<br/>reaproveita token enviado há menos de 1 h]
+    C -->|descadastrado| C2[Novo token, segue descadastrado até o clique<br/>reaproveita token enviado há menos de 24 h]
     C -->|não| C3[INSERT email_subscribers confirmed=false]
     C2 & C3 --> D[E-mail com /confirmar-inscricao?token=]
     D --> E[GET /api/confirm-subscription<br/>TTL 72 h, uso único]
@@ -403,7 +411,10 @@ exclui a conta (`/api/me-delete-account`, que anonimiza os pedidos).
 (`registerCustomer` com `source: 'checkout'`): o servidor abre uma sessão **provisória** de 1 hora
 (`pending`) sem confirmar o e-mail — dá para pagar e baixar na hora, mesmo com a confirmação de
 e-mail ligada no Supabase. O e-mail de confirmação que o Supabase manda no cadastro vale para os
-próximos logins. (A versão anterior confirmava o e-mail pela Admin API só porque o corpo dizia
+próximos logins. Só conta NOVA ganha essa sessão: se o e-mail já tinha cadastro (confirmado ou
+não), a tela pede para confirmar o e-mail e entrar. Com ela, a lista de pedidos (com os links de
+download) e as devoluções só mostram o que foi comprado depois que a sessão começou, e o perfil não
+pode ser alterado. (A versão anterior confirmava o e-mail pela Admin API só porque o corpo dizia
 `source: 'checkout'`; isso deixava qualquer um "adotar" pedidos de convidado de outro e-mail e foi
 removido na revisão de 04/11/2026.) Com o pagamento aprovado, a pessoa é levada para `/downloads`
 (Meus produtos) já logada. Depois de qualquer login o destino
@@ -428,11 +439,11 @@ sequenceDiagram
     U->>G: Autoriza
     G-->>SB: callback
     SB-->>U: /login?oauth=google&code=...
-    FE->>SB: troca o code pela sessão
+    FE->>SB: exchangeCodeForSession(code), só sem ?error= na URL
     FE->>API: POST /api/auth/customer/google/callback { accessToken }
     API->>SB: GET /auth/v1/user
     API-->>FE: cookie customer_session + user
-    FE->>FE: signOut scope local - tokens saem do localStorage<br/>limpa o code da URL
+    FE->>FE: finally: limpa o code da URL e signOut scope local<br/>tokens saem do sessionStorage, mesmo com erro
     FE-->>U: redirect saneado ou /checkout
 ```
 
@@ -450,8 +461,8 @@ flowchart TD
     A3[Staff: login do painel → Esqueci minha senha<br/>abre /login?mode=forgot&redirect=/admin] --> B
     B[supabase.auth.resetPasswordForEmail<br/>redirectTo /reset-password?redirect=...] --> C[E-mail via SMTP Resend]
     C --> D[ResetPasswordPage]
-    D --> E[?token_hash=&type=recovery → verifyOtp<br/>?code= / #tokens → sessão do supabase-js]
-    E -->|ok| F[Nova senha + confirmação → updateUser]
+    D --> E[signOut local + ?token_hash=&type=recovery → verifyOtp<br/>?code= → exchangeCodeForSession]
+    E -->|ok| F[Nova senha + confirmação → updateUser → signOut local]
     E -->|expirado| G[Peça um novo link]
     F --> H[Volta para /checkout, /downloads ou /admin]
 ```
@@ -507,7 +518,7 @@ o botão "Enviar código por e-mail" quando o e-mail é aceito.
   próprio desafio.
 - O 2º fator vale só para admin/master. Professor(a) — inclusive a dona da loja — entra só com a
   senha.
-- A dona da loja é marcada no cookie no login: trocar a dona vale a partir do próximo login.
+- A dona da loja é marcada no cookie no login: trocar a dona derruba a sessão das duas.
 - Na mesma URL, sem sessão aparece o login; com sessão, o painel. Sair volta ao formulário.
 
 ---
@@ -613,9 +624,10 @@ flowchart LR
 - Editar não reativa produto pausado; pausar/ativar é o botão da lista.
 - A dona só lê e altera produtos com o `seller_id` dela; o de outro professor responde 404.
 
-**Outro professor** (`/professores`, área simples): formulário curto com nome, descrição, link do
-arquivo, preço e categoria → `POST /api/teacher/products` (nasce ativo e com o `seller_id` dele);
-depois só pausar/ativar (`PATCH`). Sem fotos, sem edição e sem upload — ver pendência em
+**Outro professor** (`/professores`, área simples): formulário curto com nome, descrição, envio
+do arquivo (vai para `product_files/<seller_id>/…`), preço e categoria → `POST /api/teacher/products`
+(nasce **fora da loja**, com o `seller_id` dele, até o admin publicar em "Professores e clientes");
+depois de aprovado, só pausar/ativar (`PATCH`). Sem fotos e sem edição — ver pendência em
 [06-PAINEIS](./06-PAINEIS.md).
 
 ---
@@ -660,7 +672,8 @@ graph TB
   no Storage, com URL assinada emitida pelo servidor.
 - A service role nunca sai do servidor.
 - Três sessões independentes: `customer_session` (cliente), `admin_session` (staff: admin, master,
-  professor) e a sessão do Supabase JS, apagada do `localStorage` logo após cada OAuth.
+  professor) e a sessão do Supabase JS, no `sessionStorage` e apagada logo após cada OAuth, troca de
+  senha e logout do painel.
 
 ---
 

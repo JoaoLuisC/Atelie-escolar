@@ -73,6 +73,22 @@ describe('createPayment', () => {
     globalThis.fetch = vi.fn(async () => resposta({ success: false, error: { message: 'não' } }));
     await expect(createPayment({})).rejects.toThrow();
   });
+
+  it('repassa o `signal` para o fetch — a tela aborta ao sair do checkout (B17)', async () => {
+    globalThis.fetch = vi.fn(async () =>
+      resposta({ success: true, orderId: 'ORD-1', initPoint: 'https://mp.test/pagar' }),
+    );
+    const controller = new AbortController();
+
+    await createPayment({}, { signal: controller.signal });
+
+    // O fetchApi junta o signal com o próprio timeout; o que importa é que
+    // abortar o da tela aborta o pedido.
+    const { signal } = globalThis.fetch.mock.calls[0][1];
+    expect(signal.aborted).toBe(false);
+    controller.abort();
+    expect(signal.aborted).toBe(true);
+  });
 });
 
 describe('verifyPayment', () => {
@@ -105,6 +121,19 @@ describe('verifyPayment', () => {
     expect(String(url)).not.toContain('cliente@exemplo.test');
     expect(init.method).toBe('POST');
     expect(JSON.parse(init.body)).toEqual({ orderId: 'ORD-1', email: 'cliente@exemplo.test' });
+  });
+
+  it('não usa cache e repassa o `signal` do polling (B3/B18)', async () => {
+    globalThis.fetch = vi.fn(async () => resposta({ success: true }));
+    const controller = new AbortController();
+
+    await verifyPayment({ orderId: 'ORD-1', email: 'a@b.com', signal: controller.signal });
+
+    const [, init] = globalThis.fetch.mock.calls[0];
+    expect(init.cache).toBe('no-store');
+    expect(init.signal.aborted).toBe(false);
+    controller.abort();
+    expect(init.signal.aborted).toBe(true);
   });
 });
 

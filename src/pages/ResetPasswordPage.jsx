@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useToast } from '../hooks/useToast';
-import { getSupabaseBrowserClient } from '../services/supabase-browser';
+import {
+  clearSupabaseBrowserSession,
+  getSupabaseBrowserClient,
+} from '../services/supabase-browser';
 import { ROUTES } from '../constants/routes';
 import { isStrongPassword } from '../constants/password-policy';
 
@@ -79,6 +82,25 @@ export function recoveryErrorMessage(error, fallback) {
   return fallback;
 }
 
+// Erro que a pessoa corrige na hora, com o mesmo link: a sessão do link fica.
+function isRetryablePasswordError(error) {
+  const code = String(error?.code || '').toLowerCase();
+  return code === 'same_password' || code === 'weak_password';
+}
+
+/** Erro devolvido pelo Supabase na própria URL do link (ex.: `otp_expired`). */
+function readLinkError(location) {
+  const search = new URLSearchParams(location.search);
+  const hash = new URLSearchParams(String(location.hash || '').replace(/^#/, ''));
+  return (
+    search.get('error_code') || search.get('error') || hash.get('error_code') || hash.get('error')
+  );
+}
+
+function linkExpiredError() {
+  return Object.assign(new Error('link expirado'), { code: 'otp_expired' });
+}
+
 export function ResetPasswordPage() {
   const location = useLocation();
   const navigate = useNavigate();
@@ -94,8 +116,18 @@ export function ResetPasswordPage() {
   // negativo. O cliente só é usado dentro de efeito e de handler, que é o
   // caso de uso do `useRef`: valor mutável que não pinta tela.
   const supabaseRef = useRef(null);
+  // O link é de uso único: a troca roda UMA vez, mesmo com o StrictMode
+  // montando a página duas vezes.
+  const bootstrapStartedRef = useRef(false);
+  // Limpeza agendada na desmontagem (ver o efeito de desmontagem abaixo).
+  const pendingClearRef = useRef(null);
 
   const [loading, setLoading] = useState(true);
+  // G3: só a sessão criada pelo link DESTA visita habilita o formulário.
+  // Antes, qualquer sessão que tivesse sobrado no navegador servia — e um
+  // link vencido mostrava o erro com o formulário habilitado, trocando a
+  // senha de quem tinha usado o computador antes.
+  const [linkSessionReady, setLinkSessionReady] = useState(false);
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
 
@@ -110,11 +142,14 @@ export function ResetPasswordPage() {
   }, []);
 
   useEffect(() => {
-    let cancelled = false;
+    if (bootstrapStartedRef.current) return;
+    bootstrapStartedRef.current = true;
 
+    // Sem flag `cancelled`: a troca roda uma vez só (ref acima), e descartar o
+    // resultado na desmontagem simulada do StrictMode deixaria o formulário
+    // desabilitado para sempre. Estado de componente desmontado é no-op.
     async function bootstrapRecoverySession() {
       const supabase = await resolveSupabase();
-      if (cancelled) return;
 
       if (!supabase) {
         pushToast('Configuração do Supabase ausente no frontend.', 'error');
@@ -122,57 +157,89 @@ export function ResetPasswordPage() {
         return;
       }
 
+      const params = new URLSearchParams(location.search);
+      const tokenHash = params.get('token_hash');
+      const code = params.get('code');
+
       try {
-        // O template próprio usa token_hash para que scanners de e-mail não
-        // consumam o link antes da pessoa. A troca só ocorre dentro da página.
-        const params = new URLSearchParams(location.search);
-        const tokenHash = params.get('token_hash');
+        if (readLinkError(location)) {
+          // O Supabase devolveu o link com erro (vencido, já usado).
+          throw linkExpiredError();
+        }
+
         if (tokenHash) {
-          const { error: verifyError } = await supabase.auth.verifyOtp({
+          // Sessão que tenha sobrado (de outra pessoa) sai ANTES: se a troca
+          // falhar, não sobra nada que habilite o formulário (G3). O
+          // `token_hash` não depende do verifier do PKCE.
+          await clearSupabaseBrowserSession(supabase);
+          // O template próprio usa token_hash para que scanners de e-mail não
+          // consumam o link antes da pessoa. A troca só ocorre dentro da página.
+          const { data, error: verifyError } = await supabase.auth.verifyOtp({
             token_hash: tokenHash,
             type: 'recovery',
           });
           if (verifyError) throw verifyError;
+          if (!data?.session) throw linkExpiredError();
           params.delete('token_hash');
           params.delete('type');
-          // Sem parâmetro restante a URL fica limpa, não `/reset-password?`.
-          const query = params.toString();
-          globalThis.history.replaceState(
-            {},
-            '',
-            query ? `${location.pathname}?${query}` : location.pathname,
-          );
-        }
-        // No fluxo padrão/legado, o SDK já processa o código durante a
-        // inicialização; não repetimos exchangeCodeForSession.
-        const { data, error } = await supabase.auth.getSession();
-        if (error) throw error;
-        if (data.session) {
-          pushToast('Defina uma nova senha para sua conta.', 'warning');
+        } else if (code) {
+          // Link no formato antigo (`?code=`). O SDK não troca o código
+          // sozinho (detectSessionInUrl: false): a troca é aqui, uma vez, e só
+          // a sessão que ela devolve vale.
+          const { data, error: exchangeError } = await supabase.auth.exchangeCodeForSession(code);
+          if (exchangeError) throw exchangeError;
+          if (!data?.session) throw linkExpiredError();
+          params.delete('code');
         } else {
+          // Sem link nesta visita: nenhuma sessão guardada serve.
+          await clearSupabaseBrowserSession(supabase);
           pushToast('Abra o link enviado por e-mail para concluir a redefinição.', 'warning');
+          return;
         }
+
+        // Sem parâmetro restante a URL fica limpa, não `/reset-password?`.
+        const query = params.toString();
+        globalThis.history.replaceState(
+          {},
+          '',
+          query ? `${location.pathname}?${query}` : location.pathname,
+        );
+        setLinkSessionReady(true);
+        pushToast('Defina uma nova senha para sua conta.', 'warning');
       } catch (error) {
+        // A troca que falhou pode ter deixado a sessão antiga no lugar.
+        await clearSupabaseBrowserSession(supabase);
         pushToast(
           recoveryErrorMessage(error, 'Não foi possível validar o link de recuperação.'),
           'error',
         );
       } finally {
-        if (!cancelled) {
-          setLoading(false);
-        }
+        setLoading(false);
       }
     }
 
     bootstrapRecoverySession();
+  }, [location, pushToast, resolveSupabase]);
 
+  // Ao sair da página, a sessão do link sai do navegador (G3). A limpeza é
+  // AGENDADA: no StrictMode a desmontagem simulada agenda e a remontagem
+  // cancela, para não derrubar a sessão que acabou de ser criada.
+  useEffect(() => {
+    clearTimeout(pendingClearRef.current);
     return () => {
-      cancelled = true;
+      pendingClearRef.current = setTimeout(() => {
+        clearSupabaseBrowserSession(supabaseRef.current ?? undefined);
+      }, 0);
     };
-  }, [location.pathname, location.search, pushToast, resolveSupabase]);
+  }, []);
 
   async function handleSubmit(event) {
     event.preventDefault();
+
+    if (!linkSessionReady) {
+      pushToast('Abra o link enviado por e-mail para concluir a redefinição.', 'warning');
+      return;
+    }
 
     if (!newPassword || newPassword.length < 8) {
       pushToast('A nova senha precisa ter ao menos 8 caracteres.', 'warning');
@@ -206,9 +273,19 @@ export function ResetPasswordPage() {
         throw error;
       }
 
+      // A sessão do link serviu só para trocar a senha: sai do navegador já,
+      // e não "quando a aba fechar" (G3).
+      setLinkSessionReady(false);
+      await clearSupabaseBrowserSession(supabase);
       pushToast('Senha redefinida com sucesso.', 'success');
       navigate(redirectTo, { replace: true });
     } catch (error) {
+      // Senha fraca ou igual à anterior: ela corrige e tenta com o mesmo link.
+      // Qualquer outra falha encerra a sessão do link; é preciso pedir outro.
+      if (!isRetryablePasswordError(error)) {
+        setLinkSessionReady(false);
+        await clearSupabaseBrowserSession(supabase);
+      }
       pushToast(recoveryErrorMessage(error, 'Não foi possível atualizar a senha.'), 'error');
     } finally {
       setLoading(false);
@@ -217,6 +294,7 @@ export function ResetPasswordPage() {
 
   const inputClass =
     'w-full min-h-[46px] rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-base sm:text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-100 disabled:bg-slate-50';
+  const formDisabled = loading || !linkSessionReady;
 
   return (
     <section className="flex min-h-screen items-start justify-center bg-gradient-to-br from-brand-100 via-white to-sky-50 px-3 py-6 sm:items-center sm:px-4 sm:py-10">
@@ -236,6 +314,15 @@ export function ResetPasswordPage() {
         </header>
 
         <form onSubmit={handleSubmit} className="flex flex-col gap-3">
+          {!loading && !linkSessionReady ? (
+            <p
+              role="alert"
+              className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900 ring-1 ring-amber-200"
+            >
+              Para trocar a senha, abra o link que enviamos por e-mail. Se ele venceu, peça outro em
+              &quot;Esqueci minha senha&quot;.
+            </p>
+          ) : null}
           <div>
             <label
               htmlFor="new-password"
@@ -252,7 +339,7 @@ export function ResetPasswordPage() {
               value={newPassword}
               onChange={(event) => setNewPassword(event.target.value)}
               placeholder="Sua nova senha"
-              disabled={loading}
+              disabled={formDisabled}
               aria-describedby="new-password-help"
               className={inputClass}
             />
@@ -277,14 +364,14 @@ export function ResetPasswordPage() {
               value={confirmPassword}
               onChange={(event) => setConfirmPassword(event.target.value)}
               placeholder="Digite a senha novamente"
-              disabled={loading}
+              disabled={formDisabled}
               className={inputClass}
             />
           </div>
 
           <button
             type="submit"
-            disabled={loading}
+            disabled={formDisabled}
             className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-brand-600 px-4 py-2.5 text-base font-semibold text-white shadow-sm transition hover:bg-brand-700 disabled:bg-brand-300 sm:text-sm"
           >
             {loading ? 'Salvando…' : 'Salvar nova senha'}

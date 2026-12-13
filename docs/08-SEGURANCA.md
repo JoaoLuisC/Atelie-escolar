@@ -35,7 +35,8 @@
 
 - Cookies `admin_session` e `customer_session` com `HttpOnly` e `SameSite=Strict` (`Secure` em
   produção).
-- Toda escrita (POST/PUT/PATCH/DELETE) com sessão de staff, e os dois logouts, passam por
+- Toda escrita (POST/PUT/PATCH/DELETE) com sessão de staff, os dois logouts e as rotas que abrem
+  sessão (logins de cliente e staff, cadastro, callback do Google) passam por
   `isSameOriginRequest` (`lib/admin-session.js`): `Origin`, ou `Referer` na falta dele, precisa
   estar na allowlist de `getAllowedOrigins()` (`lib/http.js`) = `APP_URL` + `CORS_ORIGINS`
   (+ `localhost:5173` só em dev/test). Sem os dois headers, bloqueia (fail-closed).
@@ -45,12 +46,17 @@
 - Duas sessões: `customer_session` (cliente) e `admin_session` (staff). Token
   `payload.assinatura`, HMAC-SHA256 com `CUSTOMER_SESSION_SECRET` / `ADMIN_SESSION_SECRET`,
   comparação timing-safe.
-- **TTL de 8h**, sem renovação e sem revogação individual: derrubar sessões = rotacionar o segredo.
+- **TTL de 8h** (sessão provisória do checkout: 1h), sem renovação: reemitir o cookie (troca de
+  nome no perfil) mantém o vencimento original. Cliente: derrubar sessões = rotacionar o segredo.
+  Staff: o token leva `profiles.session_version`, conferida a cada requisição (cache de 30 s por
+  instância); logout, troca de papel e troca de dona da loja sobem a versão e derrubam todos os
+  cookies daquela conta.
 - `lib/env-secret.js` é fail-closed: fora de dev/test, segredo ausente faz a requisição falhar em
   vez de cair num valor padrão; o build já barra antes (`scripts/check-env.js`).
-- Payload do `admin_session`: `email`, `role` (`admin` \| `master` \| `seller`), `userId` e
-  `storeOwner`. Tudo é decidido no login e assinado; forjar exige o segredo. Mudança de papel ou
-  de dona da loja vale a partir do próximo login.
+- Payload do `admin_session`: `email`, `role` (`admin` \| `master` \| `seller`), `userId`,
+  `storeOwner` e `sv` (versão de sessão). Tudo é decidido no login e assinado; forjar exige o
+  segredo. Mudança de papel ou de dona da loja derruba a sessão em até 30 s; a pessoa entra de
+  novo já com o papel novo.
 
 ### 2.4 Papéis do staff e guardas
 
@@ -73,10 +79,11 @@
 
 ### 2.5 Login do staff
 
-- **Senha** (`/api/admin/login`): login real no Supabase Auth; o papel é resolvido pelo **id** da
-  conta em `profiles` (e-mail só como reserva para perfis antigos), então trocar o e-mail não
-  tranca ninguém. Conta sem papel de staff recebe a mesma resposta 401 de senha errada; o motivo
-  fica só no evento.
+- **Senha** (`/api/admin/login`): login real no Supabase Auth; o papel é resolvido só pelo **id**
+  da conta em `profiles` (sem reserva por e-mail), então trocar o e-mail não tranca ninguém.
+  Conta sem papel de staff recebe a mesma resposta 401 de senha errada; o motivo fica só no
+  evento. Depois de 10 falhas de senha na mesma conta em 1 h, cada tentativa nova espera de 15 a
+  60 s (atraso, não bloqueio: a dona nunca fica trancada fora).
 - **Google** (`/api/admin/login-google`): o front faz o OAuth pelo Supabase (PKCE) e manda o
   `access_token`, conferido no Supabase. Só `seller` recebe o cookie; admin/master levam 403 para
   o Google não pular o 2º fator. A volta usa `?oauth=staff`, que o fluxo do cliente ignora.
@@ -117,9 +124,9 @@
 
 Um mecanismo só: `enforceRateLimit` no início do handler, com contador atômico no Postgres
 (`rate_limit_hit()`), válido em produção. Configuração em `RATE_LIMITS`
-([`lib/rate-limit.js`](../lib/rate-limit.js)); sete baldes são declarados no próprio handler
+([`lib/rate-limit.js`](../lib/rate-limit.js)); nove baldes são declarados no próprio handler
 (`ai-assist`, `sales-study`, `settings`, `teacher/account`, `refund-request`, `me-profile`,
-`social-publish`).
+`social-publish` (dois), `upload-url`).
 
 | Endpoint                                                                 | Balde                               | Limite                        | Contador fora do ar |
 | ------------------------------------------------------------------------ | ----------------------------------- | ----------------------------- | ------------------- |
@@ -128,15 +135,18 @@ Um mecanismo só: `enforceRateLimit` no início do handler, com contador atômic
 | `/auth/customer/register`                                                | `customer-register`                 | 5 / 10 min                    | recusa              |
 | `/auth/customer/google/start`                                            | `customer-google-start`             | 20 / 10 min                   | passa               |
 | `/auth/customer/google/callback`                                         | `customer-google-callback`          | 20 / 10 min                   | passa               |
-| `/admin/login` (senha)                                                   | `admin-login`                       | 5 / 10 min                    | passa               |
-| `/admin/login` (2º fator)                                                | `admin-login-2fa` (IP + conta)      | 5 / 10 min                    | recusa              |
+| `/admin/login` (senha)                                                   | `admin-login` (IP + conta)          | 5 / 10 min                    | passa               |
+| ⤷ falhas por conta                                                       | `admin-login-account-fail` (conta)  | 10 falhas/h → espera 15–60 s  | passa               |
+| `/admin/login` (2º fator)                                                | `admin-login-2fa` (conta)           | 5 / 10 min                    | recusa              |
 | `/admin/login-google`                                                    | `staff-google-login`                | 20 / 10 min                   | passa               |
 | `/teacher/account` (senha/e-mail)                                        | `staff-account-reauth` (IP + conta) | 5 / 10 min                    | passa               |
-| `/admin/settings` (reautenticação 2FA)                                   | `admin-settings-2fa`                | 5 / 10 min                    | passa               |
+| `/admin/settings` (reautenticação 2FA)                                   | `admin-settings-2fa` (conta)        | 5 / 10 min                    | recusa              |
 | `/admin/ai-assist`                                                       | `admin-ai-assist`                   | 30 / hora                     | passa               |
 | `/teacher/products`                                                      | `teacher-products`                  | 60 / hora                     | passa               |
 | `/admin/sales-study`                                                     | `admin-sales-study`                 | 10 / hora                     | passa               |
 | `/admin/social-publish` (POST)                                           | `admin-social-publish`              | 20 / hora                     | passa               |
+| ⤷ confirmação do envio ao TikTok                                         | `admin-social-confirm`              | 40 / hora                     | passa               |
+| `/admin/upload-url` (professora que não é a dona)                        | `teacher-upload` (por conta)        | 40 / hora                     | passa               |
 | `/verify-payment`                                                        | `verify-payment` (por pedido)       | 600 / 10 min                  | passa               |
 | ⤷ teto por conexão                                                       | `verify-payment-scan` (IP)          | 40 pedidos distintos / 10 min | passa               |
 | `/download`                                                              | `download` (por token)              | 20 / 10 min                   | passa               |
@@ -149,7 +159,6 @@ Um mecanismo só: `enforceRateLimit` no início do handler, com contador atômic
 | `/subscribe`                                                             | `subscribe`                         | 5 / min                       | passa               |
 | `/unsubscribe`                                                           | `unsubscribe`                       | 20 / min                      | passa               |
 | `/confirm-subscription`                                                  | `confirm-subscription`              | 20 / min                      | passa               |
-| `/send-confirmation-email`                                               | `send-confirmation-email`           | 5 / 10 min                    | passa               |
 | `/me-delete-account`                                                     | `me-delete-account`                 | 5 / min                       | passa               |
 | `/me-export-data`                                                        | `me-export-data`                    | 5 / 5 min                     | passa               |
 | `/me-profile`                                                            | `me-profile`                        | 20 / 10 min                   | passa               |
@@ -321,7 +330,9 @@ E-mail nunca vai em claro: os eventos levam `sha256(email).slice(0, 16)` ou o `u
 | `analytics_events`                  | 180 dias                                   |
 | `email_sent_log`                    | 90 dias                                    |
 | `abandoned_carts` (não recuperados) | 90 dias                                    |
+| `abandoned_carts` (recuperados)     | 90 dias depois da recuperação              |
 | `email_subscribers`                 | não confirmados 30 dias, descadastrados 90 |
+| `email_suppressions`                | permanente (só o hash do e-mail)           |
 | `rate_limit_hit`                    | 24h                                        |
 
 Funções e jobs `pg_cron` em [04-BANCO-DE-DADOS](./04-BANCO-DE-DADOS.md).
@@ -334,12 +345,15 @@ Funções e jobs `pg_cron` em [04-BANCO-DE-DADOS](./04-BANCO-DE-DADOS.md).
   digital); dados de cartão vão direto ao Mercado Pago.
 - **Consentimento:** banner Aceitar / Rejeitar / Personalizar (`ConsentBanner.jsx`, estado em
   `src/utils/consent.js`); GA4 e Meta Pixel só carregam com consentimento.
-- **Oposição:** descadastro em 1 clique em todo e-mail de marketing.
+- **Oposição:** descadastro em 1 clique em todo e-mail de marketing. O hash do e-mail fica em
+  `email_suppressions` e bloqueia todo marketing, mesmo depois da purga do inscrito; só uma nova
+  confirmação dupla tira o endereço de lá.
 - **Exclusão:** `/api/me-delete-account` em 2 passos (pedido com sessão → link por e-mail com token
   HMAC de 1h). Apaga a conta do Auth, anonimiza os pedidos (histórico fiscal fica), apaga tokens
   de download e carrinhos, limpa e-mails legados em `analytics_events` e descadastra da newsletter.
-- **Acesso/portabilidade:** `GET /api/me-export-data` devolve o nome do perfil, pedidos,
-  solicitações de devolução, newsletter e carrinhos do titular, com `Cache-Control: no-store`.
+- **Acesso/portabilidade:** `GET /api/me-export-data` devolve o nome do perfil, pedidos (com
+  dados do comprador, registros de download e eventos do pedido), solicitações de devolução,
+  newsletter, carrinhos e e-mails enviados ao titular, com `Cache-Control: no-store`.
 - **Retificação:** o cliente edita o nome em `/downloads` → Minha conta (`PUT /api/me-profile`).
 - **Logs:** IP e user agent em claro (mitigação de ataque). Eventos de segurança levam o e-mail só
   em hash. O log da aplicação (`lib/logger.js`) mascara e-mail como `a***@dominio` (em campos
@@ -427,9 +441,8 @@ Rotina:
 - **Sem 2º fator para professor(a) e dona da loja**, que vê pedidos e clientes. O `adminConfig` é
   um só; falta 2FA por conta (segredo por `profiles.id`), e então liberar o Google também para
   admin com o 2º fator depois do OAuth.
-- **Arquivo de outro professor.** `download_url` de professor aceita qualquer caminho de
-  `product_files`: um professor pode apontar o produto dele para o PDF de outro, comprar e baixar.
-  Falta prefixo por vendedor (`product_files/<seller_id>/…`) no upload e exigência do prefixo em
-  `handlers/teacher/products.js`. Só vira risco quando houver outro professor com login.
-- **Moderação.** Produto de professor nasce `active: true` e entra direto na loja.
+- **Moderação sem ver o arquivo.** O material de professora nasce fora da loja e só o admin publica
+  (`products.approved_at`), mas o painel não deixa o admin abrir o arquivo antes de aprovar. (O
+  arquivo já precisa estar na pasta dela, `product_files/<seller_id>/…`: apontar para o PDF de
+  outra pessoa é recusado no cadastro.)
 - **Pen-test externo** nunca feito (escopo no §11).

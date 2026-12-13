@@ -7,6 +7,7 @@ import {
   generateTotpSecret,
   isFlagOn,
   buildOtpAuthUri,
+  normalizeTotpSecret,
 } from './security-rules';
 
 /**
@@ -296,7 +297,8 @@ export function SecurityTab({ config, onSave, saving = false }) {
             }
           />
 
-          {totpSecret.trim().length >= 16 ? (
+          {/* Mede depois de normalizar, como o servidor (mínimo de 16). */}
+          {normalizeTotpSecret(totpSecret).length >= 16 ? (
             <TotpQrCode uri={buildOtpAuthUri({ secret: totpSecret, account: 'painel' })} />
           ) : null}
 

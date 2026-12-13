@@ -23,18 +23,65 @@ export function getApiBaseUrl() {
  * `data.error?.message`; o código para a máquina, em `data.error?.code`. Nunca
  * ramifique pelo texto (regra A2) — foi assim que o re-login do admin ficou
  * quebrado por um acento.
+ *
+ * ── CORPO ILEGÍVEL NÃO É CORPO VAZIO (B10, revisão de 12/12/2026) ───
+ * Esta função engolia qualquer falha de leitura e devolvia `{}`. Um corpo
+ * truncado (timeout depois dos headers) virava "catálogo vazio" sem "tentar de
+ * novo", e o editor do painel carregava o padrão — que, salvo, sobrescrevia o
+ * valor real. Um 5xx sem JSON virava o fallback de quem chamou ("Credenciais
+ * inválidas.", "Cupom inválido."). Agora:
+ *   • 204/205 não têm corpo por definição: `{}` continua sendo a resposta;
+ *   • aborto no meio da leitura é relançado (o `apiRequest` decide se é
+ *     cancelamento do chamador ou estouro de tempo);
+ *   • resposta OK com corpo inválido LANÇA "Resposta inválida do servidor" — é
+ *     falha de transporte, e todo chamador já trata a falha de rede;
+ *   • erro HTTP com corpo inválido vira o envelope de erro da regra A1, com a
+ *     mensagem pelo status (5xx e 429). Nos demais, a mensagem de contexto de
+ *     quem chamou continua valendo.
  */
-export async function parseJson(response) {
-  try {
-    const data = await response.json();
-    if (!data || typeof data !== 'object') return {};
-    return data;
-  } catch (parseError) {
-    if (import.meta.env?.DEV) {
-      console.warn('[api] resposta sem JSON valido:', parseError.message);
-    }
-    return {};
+export const INVALID_RESPONSE_MESSAGE =
+  'Resposta inválida do servidor. Tente de novo em instantes.';
+
+function errorEnvelopeForStatus(status) {
+  if (status === 429) {
+    return {
+      success: false,
+      error: {
+        code: 'RATE_LIMITED',
+        message: 'Muitas tentativas. Aguarde um instante e tente de novo.',
+      },
+    };
   }
+  if (status >= 500) {
+    return {
+      success: false,
+      error: {
+        code: 'SERVICE_UNAVAILABLE',
+        message: `O servidor está com problemas agora (erro ${status}). Tente de novo em instantes.`,
+      },
+    };
+  }
+  return { success: false };
+}
+
+export async function parseJson(response) {
+  const status = Number(response?.status) || 0;
+  if (status === 204 || status === 205) return {};
+
+  let data;
+  try {
+    data = await response.json();
+  } catch (parseError) {
+    if (parseError?.name === 'AbortError') throw parseError;
+    if (import.meta.env?.DEV) {
+      console.warn('[api] resposta sem JSON valido:', parseError?.message);
+    }
+    data = null;
+  }
+
+  if (data && typeof data === 'object') return data;
+  if (response?.ok) throw new Error(INVALID_RESPONSE_MESSAGE);
+  return errorEnvelopeForStatus(status);
 }
 
 /** Mensagem legível do envelope de erro, ou `''` quando não há erro. */
@@ -140,7 +187,12 @@ export async function apiRequest(path, options = {}) {
       // chamador distinguir isso de um estouro de tempo, que É falha e precisa
       // virar mensagem na tela.
       if (options.signal?.aborted) throw error;
-      throw new Error('Tempo de resposta da API excedido. Tente novamente.');
+      // `name` marca o estouro de tempo sem depender do texto (regra A2): quem
+      // chama uma escrita que pode ter terminado no servidor (publicar nas
+      // redes, gerar o estudo) precisa saber que o resultado é incerto.
+      const timeoutError = new Error('Tempo de resposta da API excedido. Tente novamente.');
+      timeoutError.name = 'TimeoutError';
+      throw timeoutError;
     }
     throw error;
   } finally {

@@ -117,6 +117,20 @@ function installSupabase() {
     insertIntoTable: vi.fn(async () => []),
   };
 
+  // RPC remove_email_from_coupons (M21): tira o e-mail das listas dos cupons.
+  const supabaseRequest = vi.fn(async (path, options = {}) => {
+    if (path === 'rpc/remove_email_from_coupons') {
+      const alvo = JSON.parse(options.body).p_email;
+      for (const cupom of state.coupons || []) {
+        cupom.eligible_emails = cupom.eligible_emails.filter(
+          (email) => email.toLowerCase() !== alvo,
+        );
+      }
+      return 1;
+    }
+    return {};
+  });
+
   installModuleMock('../../lib/supabase', {
     getSupabaseConfig: () => ({
       url: 'https://projeto-teste.supabase.co',
@@ -125,10 +139,10 @@ function installSupabase() {
     }),
     serviceRoleHelpers: helpers,
     ...helpers,
-    supabaseRequest: vi.fn(async () => ({})),
+    supabaseRequest,
   });
 
-  return { state, helpers };
+  return { state, helpers, supabaseRequest };
 }
 
 function installSuporte() {
@@ -273,6 +287,94 @@ describe('me-delete-account · o que a exclusão precisa levar junto', () => {
     expect(res.statusCode).toBe(400);
     expect(suporte.deleteUser).not.toHaveBeenCalled();
     expect(store.state.abandoned_carts).toHaveLength(2);
+  });
+
+  // M21: o e-mail ficava nas listas "Pessoas específicas" dos cupons.
+  it('tira o e-mail da titular das listas dos cupons, sem mexer nos outros', async () => {
+    store.state.coupons = [
+      { id: 1, eligible_emails: ['Ana.Lima@example.com', 'outra@example.com'] },
+    ];
+
+    await excluirConta();
+
+    expect(store.supabaseRequest).toHaveBeenCalledWith(
+      'rpc/remove_email_from_coupons',
+      expect.objectContaining({ useServiceRole: true }),
+    );
+    expect(store.state.coupons[0].eligible_emails).toEqual(['outra@example.com']);
+  });
+});
+
+// M23: a professora com produtos tinha pedidos anonimizados, tokens,
+// carrinhos e analytics apagados e SÓ ENTÃO o delete batia no RESTRICT de
+// products.seller_id — 500, conta intacta, e cada tentativa repetia o estrago.
+describe('me-delete-account · conta que não pode sair pela loja', () => {
+  function semEscritas() {
+    expect(store.helpers.updateTable).not.toHaveBeenCalled();
+    expect(store.helpers.deleteFromTable).not.toHaveBeenCalled();
+    expect(suporte.deleteUser).not.toHaveBeenCalled();
+  }
+
+  it('professora com produtos: 409 já no pedido, sem e-mail', async () => {
+    store.state.products = [{ id: 'p1', seller_id: UID }];
+
+    const res = await post({});
+
+    expect(res.statusCode).toBe(409);
+    expect(res.body.error.code).toBe('CONFLICT');
+    expect(res.body.error.message).toMatch(/materiais cadastrados/);
+    expect(emails).toEqual([]);
+  });
+
+  it('produto criado depois do pedido: o clique no link recusa antes de qualquer escrita', async () => {
+    const pedido = await post({});
+    const token = decodeURIComponent(
+      new URL(pedido.body.devConfirmUrl).searchParams.get('delete_token'),
+    );
+    store.state.products = [{ id: 'p1', seller_id: UID }];
+    store.helpers.updateTable.mockClear();
+    store.helpers.deleteFromTable.mockClear();
+
+    const res = await post({ token });
+
+    expect(res.statusCode).toBe(409);
+    semEscritas();
+    expect(store.state.orders[0].customer_email).toBe(EMAIL);
+  });
+
+  it('dona da loja: 409, e settings.storeOwner não fica apontando para conta apagada', async () => {
+    store.state.settings = [{ setting_key: 'storeOwner', setting_value: { sellerId: UID } }];
+
+    const res = await post({});
+
+    expect(res.statusCode).toBe(409);
+    expect(res.body.error.message).toMatch(/administra a loja/);
+  });
+
+  it('papel admin lido do BANCO, mesmo com o cookie dizendo cliente', async () => {
+    store.state.profiles = [{ id: UID, role: 'ADMIN' }];
+
+    const res = await post({});
+
+    expect(res.statusCode).toBe(403);
+    expect(emails).toEqual([]);
+  });
+
+  it('delete barrado pela FK no fim: 409 com o motivo, não 500', async () => {
+    const pedido = await post({});
+    const token = decodeURIComponent(
+      new URL(pedido.body.devConfirmUrl).searchParams.get('delete_token'),
+    );
+    // Produto aparece entre a conferência e o delete (corrida).
+    suporte.deleteUser.mockImplementationOnce(async () => {
+      store.state.products = [{ id: 'p1', seller_id: UID }];
+      return { error: { message: 'Database error deleting user' } };
+    });
+
+    const res = await post({ token });
+
+    expect(res.statusCode).toBe(409);
+    expect(res.body.error.message).toMatch(/materiais cadastrados/);
   });
 });
 

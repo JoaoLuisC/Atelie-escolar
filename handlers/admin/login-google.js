@@ -19,7 +19,11 @@
 // ════════════════════════════════════════════════════════════════════
 
 const { recordSecurityEvent, extractClientIp } = require('../../lib/security-logger');
-const { setSessionCookie } = require('../../lib/admin-session');
+const {
+  isSameOriginRequest,
+  readStaffSessionVersion,
+  setSessionCookie,
+} = require('../../lib/admin-session');
 const { getAnonClient, getProfileRoleByUserId } = require('../../services/supabase-auth');
 const { enforceRateLimit, RATE_LIMITS } = require('../../lib/rate-limit');
 const {
@@ -50,6 +54,15 @@ module.exports = async function adminLoginGoogleHandler(req, res) {
   setAdminCorsHeaders(req, res);
   setCachePolicy(res, 'adminReport');
   if (guardMethod(req, res, ['POST'])) return;
+  // Login CSRF (M9 da revisão de 12/12): outro site não pode abrir sessão
+  // com um token Google do atacante no navegador da vítima.
+  if (!isSameOriginRequest(req)) {
+    return fail(res, {
+      status: 403,
+      code: ERROR_CODES.FORBIDDEN,
+      message: 'Origem não permitida (possível CSRF).',
+    });
+  }
 
   const gate = await enforceRateLimit(req, res, RATE_LIMITS.staffGoogleLogin);
   if (gate.blocked) return;
@@ -111,7 +124,14 @@ module.exports = async function adminLoginGoogleHandler(req, res) {
 
     const email = String(user.email || '').toLowerCase();
     const storeOwner = await isStoreOwner({ role, userId: user.id });
-    setSessionCookie(res, { email, role, userId: user.id, storeOwner });
+    setSessionCookie(res, {
+      email,
+      role,
+      userId: user.id,
+      storeOwner,
+      // Versão de sessão da conta: o logout e a troca da dona derrubam (M11).
+      sessionVersion: await readStaffSessionVersion(user.id),
+    });
     return ok(res, { success: true, user: { role, email, storeOwner } });
   } catch (error) {
     log.error('handler_failed', { reason: error?.message || String(error) });

@@ -161,6 +161,23 @@ describe('solicitação de devolução · regra por download', () => {
     expect(insertIntoTable).not.toHaveBeenCalled();
   });
 
+  it('desistência simples depois que o fluxo virou suporte: código próprio para a tela trocar (M35)', async () => {
+    // A tela ficou aberta com o formulário simples; nesse meio tempo a cliente
+    // baixou o arquivo. Sem código próprio, o front repetia o mesmo 400 até o 429.
+    downloadLogs = DOWNLOADED;
+    for (const body of [{}, { reasonCategory: 'desistencia', reason: 'x'.repeat(30) }]) {
+      const res = await post(body);
+      expect(res.statusCode).toBe(400);
+      expect(res.body.error.code).toBe('REFUND_FLOW_CHANGED');
+    }
+
+    // Já no formulário de suporte, descrição curta é erro de validação comum.
+    const curta = await post({ reasonCategory: 'defeito', reason: 'curto' });
+    expect(curta.statusCode).toBe(400);
+    expect(curta.body.error.code).toBe('VALIDATION_FAILED');
+    expect(insertIntoTable).not.toHaveBeenCalled();
+  });
+
   it('GET devolve o fluxo esperado de cada pedido aprovado', async () => {
     downloadLogs = DOWNLOADED;
     const res = createMockRes();
@@ -174,6 +191,60 @@ describe('solicitação de devolução · regra por download', () => {
         firstDownloadAt: '2026-10-30T12:00:00.000Z',
       }),
     ]);
+  });
+});
+
+// G4 (revisão de 12/12): a sessão provisória do cadastro no checkout não
+// confirma o e-mail; ela só alcança o que nasceu junto com ela.
+describe('solicitação de devolução · sessão provisória', () => {
+  const inicio = new Date(Date.now() - 10 * 60 * 1000);
+  const FOLGA = 5 * 60 * 1000;
+
+  beforeEach(() => {
+    session = { uid: 'cliente-1', pending: true, pendingSince: inicio.toISOString() };
+    getTableRow.mockImplementation(async (table, options) => {
+      if (table === 'refund_requests') return null;
+      const fields = Object.fromEntries(
+        options.filters.map(({ column, value }) => [column, value]),
+      );
+      if (fields.created_at && Date.parse(order.created_at) < Date.parse(fields.created_at)) {
+        return null;
+      }
+      return fields.customer_id === 'cliente-1' && fields.order_code === 'ORD-1' ? order : null;
+    });
+  });
+
+  it('pedido anterior à sessão provisória não aceita devolução', async () => {
+    order.created_at = new Date(Date.now() - 3 * DAY).toISOString();
+    const res = await post({});
+    expect(res.statusCode).toBe(404);
+    expect(insertIntoTable).not.toHaveBeenCalled();
+  });
+
+  it('pedido feito durante a sessão provisória segue normal', async () => {
+    order.created_at = new Date().toISOString();
+    const res = await post({});
+    expect(res.statusCode).toBe(201);
+  });
+
+  it('GET filtra pedidos e solicitações pelo início da sessão', async () => {
+    const res = createMockRes();
+    await handler({ method: 'GET' }, res);
+    expect(res.statusCode).toBe(200);
+    for (const table of ['orders', 'refund_requests']) {
+      const [, options] = listTableRows.mock.calls.find(([t]) => t === table);
+      const filtro = options.filters.find((f) => f.column === 'created_at');
+      expect(filtro, `${table} sem filtro de data`).toMatchObject({ operator: 'gte' });
+      expect(Date.parse(filtro.value)).toBe(inicio.getTime() - FOLGA);
+    }
+  });
+
+  it('sessão normal não ganha filtro de data', async () => {
+    session = { uid: 'cliente-1' };
+    const res = createMockRes();
+    await handler({ method: 'GET' }, res);
+    const [, options] = listTableRows.mock.calls.find(([t]) => t === 'orders');
+    expect(options.filters.some((f) => f.column === 'created_at')).toBe(false);
   });
 });
 

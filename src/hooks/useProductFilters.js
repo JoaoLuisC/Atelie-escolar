@@ -75,9 +75,13 @@ function matchesQuery(product, normalizedQuery) {
     .every((term) => haystack.includes(term));
 }
 
+// A API manda só a POSIÇÃO em "mais vendidos" (`salesRank`, 1 = o que mais
+// vendeu), não a quantidade vendida (B36). Sem posição, vai para o fim.
+const UNRANKED = Number.MAX_SAFE_INTEGER;
+
 function sortProducts(products, sort) {
   return [...products].sort((a, b) => {
-    if (sort === 'sold-desc') return (b.soldCount || 0) - (a.soldCount || 0);
+    if (sort === 'sold-desc') return (a.salesRank ?? UNRANKED) - (b.salesRank ?? UNRANKED);
     if (sort === 'price-asc') return (a.price || 0) - (b.price || 0);
     if (sort === 'price-desc') return (b.price || 0) - (a.price || 0);
     if (sort === 'name') return (a.name || '').localeCompare(b.name || '');

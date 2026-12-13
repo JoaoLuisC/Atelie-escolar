@@ -1,4 +1,9 @@
-const { clearSessionCookie, isSameOriginRequest } = require('../../lib/admin-session');
+const {
+  clearSessionCookie,
+  getStaffSession,
+  isSameOriginRequest,
+  revokeStaffSessions,
+} = require('../../lib/admin-session');
 const {
   ERROR_CODES,
   fail,
@@ -22,6 +27,16 @@ module.exports = async function adminLogoutHandler(req, res) {
       code: ERROR_CODES.FORBIDDEN,
       message: 'Origem nao permitida (possivel CSRF).',
     });
+  }
+
+  // Apagar o cookie só limpava ESTE navegador: um token copiado seguia
+  // valendo até 8h (M11 da revisão de 12/12). Subir a versão de sessão da
+  // conta derruba todos os cookies emitidos antes — inclusive os de outros
+  // aparelhos da mesma pessoa, que precisam entrar de novo. Best-effort: se o
+  // banco falhar, o logout local acontece mesmo assim.
+  const session = getStaffSession(req);
+  if (session?.userId) {
+    await revokeStaffSessions(session.userId);
   }
 
   clearSessionCookie(res);

@@ -84,6 +84,12 @@ export function SegmentsTab() {
 
   return (
     <div className="flex flex-col gap-5">
+      {data.incomplete ? (
+        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
+          Não deu para calcular as tags de {formatCount(data.failedCount)} assinante(s) agora. Os
+          números abaixo estão incompletos; recarregue em alguns minutos.
+        </div>
+      ) : null}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
           <p className="text-[11px] font-bold uppercase tracking-widest text-slate-500">

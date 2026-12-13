@@ -1,13 +1,21 @@
-import { describe, expect, it } from 'vitest';
+import { createRequire } from 'node:module';
+
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { categoryLabel, ORPHAN_CATEGORY_LABEL } from '../category-label';
 import {
   deriveComparisonDelta,
+  deriveDailyRevenue,
   deriveFaturamentoSeries,
   deriveMonthlyComparison,
+  deriveMonthSparkline,
   deriveTicketMedio,
+  MAX_HOME_SECTIONS,
+  parseHomeSectionsSetting,
 } from '../derive';
 import { friendlyAdminError, NETWORK_ERROR_MESSAGE } from '../errors';
+
+const requireCjs = createRequire(import.meta.url);
 
 describe('categoryLabel (ADM-04/ADM-35)', () => {
   it('nome em formato UUID não é exibido como nome', () => {
@@ -61,5 +69,65 @@ describe('derive · variação a partir de zero (ACH-08 de 05/10)', () => {
     const agosto = { label: 'ago', gross: 10, qty: 1, avg: 10 };
     expect(deriveComparisonDelta([agosto, outubro])).toMatchObject({ trend: 'up' });
     expect(deriveComparisonDelta([agosto, outubro]).pct).toBeCloseTo(29, 0);
+  });
+});
+
+describe('derive · dia e mês de Brasília (M28)', () => {
+  // 30/11 às 22:00 em Brasília = 01/12 01:00 UTC. O navegador fica em UTC no
+  // teste para o `toISOString()`/`getMonth()` antigos não acertarem por acaso.
+  const AGORA = new Date('2026-12-01T01:00:00.000Z');
+  const vendas = [
+    { totalAmount: 30, completedAt: '2026-11-30T13:00:00.000Z' },
+    { totalAmount: 20, completedAt: '2026-12-01T00:30:00.000Z' }, // 30/11 21:30
+    { totalAmount: 5, completedAt: '2026-10-31T23:00:00.000Z' }, // 31/10 20:00
+  ];
+
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('a venda das 21:30 de 30/11 é de 30/11 — barra do dia e sparkline', () => {
+    vi.stubEnv('TZ', 'UTC');
+    const dias = deriveDailyRevenue(vendas, 7, AGORA);
+    expect(dias.at(-1)).toMatchObject({ label: '30/11', value: 50 });
+
+    expect(deriveMonthSparkline(vendas, 14, AGORA).at(-1)).toBe(50);
+  });
+
+  it('...e de novembro — card do mês e série de seis meses', () => {
+    vi.stubEnv('TZ', 'UTC');
+    const [outubro, novembro] = deriveMonthlyComparison(vendas, AGORA);
+    expect(novembro).toMatchObject({ label: 'Novembro de 2026', gross: 50, qty: 2 });
+    expect(outubro).toMatchObject({ label: 'Outubro de 2026', gross: 5 });
+
+    const serie = deriveFaturamentoSeries(vendas, 6, AGORA);
+    expect(serie.at(-1)).toMatchObject({ value: 50 });
+    expect(serie.at(-1).label).toMatch(/^nov/);
+  });
+});
+
+describe('vitrine · lista salva é a escolha da dona (B8)', () => {
+  const categorias = [
+    { id: 'c1', name: 'Natal' },
+    { id: 'c2', name: 'Páscoa' },
+  ];
+
+  it('lista vazia salva continua vazia — não volta o padrão', () => {
+    expect(parseHomeSectionsSetting({ sections: [] }, categorias)).toEqual([]);
+  });
+
+  it('vitrine nunca salva mostra o padrão para começar', () => {
+    for (const nuncaSalva of [null, undefined, {}]) {
+      const sections = parseHomeSectionsSetting(nuncaSalva, categorias);
+      expect(sections.map((section) => section.type)).toEqual([
+        'category',
+        'category',
+        'best_sellers',
+        'new_arrivals',
+      ]);
+    }
+  });
+
+  it('o teto de faixas do editor é o mesmo do servidor', () => {
+    const { MAX_HOME_SECTIONS: doServidor } = requireCjs('../../../../../lib/store-content.js');
+    expect(MAX_HOME_SECTIONS).toBe(doServidor);
   });
 });

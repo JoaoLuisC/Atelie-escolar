@@ -2,7 +2,9 @@ import { apiError, apiRequest } from '../utils/api';
 import { CUSTOMER_RESET_PASSWORD_PATH } from '../constants/routes';
 import {
   buildOAuthRedirectUrl,
+  clearSupabaseBrowserSession,
   getSupabaseBrowserClient,
+  readAuthRedirectParams,
   STAFF_OAUTH_MARKER,
 } from './supabase-browser';
 
@@ -75,9 +77,9 @@ export async function registerCustomerWithEmail(name, email, password, { source 
 /**
  * Inicia o fluxo Google OAuth.
  * Usa o Supabase JS Client direto (PKCE) para evitar bugs do fluxo
- * implícito legado. O cliente armazena o `code_verifier` no
- * localStorage e troca o `code` por sessão automaticamente quando
- * o usuário volta para `/login?oauth=google&code=...`.
+ * implícito legado. O cliente guarda o `code_verifier` no sessionStorage da
+ * aba; na volta para `/login?oauth=google&code=...`, quem troca o `code` pela
+ * sessão é `consumeCustomerSessionFromAuthCallback`.
  */
 export async function loginCustomerWithGoogle(postLoginRedirect = '/checkout') {
   const supabase = await getSupabaseBrowserClient();
@@ -101,60 +103,78 @@ export async function loginCustomerWithGoogle(postLoginRedirect = '/checkout') {
   }
 }
 
+const GOOGLE_LOGIN_FAILED_MESSAGE = 'Não foi possível entrar com Google. Tente de novo.';
+
+/**
+ * A URL atual é a volta do Google do CLIENTE? Síncrona: o AuthProvider a usa
+ * para mostrar "Concluindo login…" desde o primeiro render.
+ */
+export function isCustomerOAuthCallback(href = globalThis.window?.location?.href) {
+  if (!href) return false;
+  const url = new URL(href);
+  // Links de recuperação pertencem à página de redefinição, não ao Google.
+  if (url.pathname === CUSTOMER_RESET_PASSWORD_PATH) return false;
+  // Volta do Google do professor(a): quem conclui é o AdminLoginPage, com a
+  // sessão de staff. Sem esta saída, o `code` na URL viraria também uma
+  // sessão de CLIENTE para a mesma conta.
+  if (url.searchParams.get('oauth') === STAFF_OAUTH_MARKER) return false;
+  return (
+    url.searchParams.get('oauth') === 'google' ||
+    url.searchParams.has('code') ||
+    url.hash.includes('access_token=')
+  );
+}
+
 /**
  * Detecta retorno do callback OAuth do Google e sincroniza com o
  * backend (cria cookie HttpOnly de sessão do cliente).
  * Roda no mount do AuthProvider.
+ *
+ * Só vale a sessão que ESTA carga trocou pelo `code` da URL (G3): com
+ * `?error=` (ela cancelou no Google) ou sem `code`, nada é trocado — antes, o
+ * `getSession()` entregava a sessão que tivesse sobrado no navegador, e o BFF
+ * abria a conta de outra pessoa. Falha que a tela precisa explicar (troca do
+ * `code` recusada, 429 do BFF) LANÇA (M38); o erro do Google na URL não, porque
+ * a tela de login já o mostra (`readOAuthError`).
+ *
+ * @returns {Promise<object|null>} o usuário, ou `null` quando não houve login
  */
 export async function consumeCustomerSessionFromAuthCallback() {
   if (!globalThis.window) return null;
+  if (!isCustomerOAuthCallback(globalThis.window.location.href)) return null;
 
-  const url = new URL(globalThis.window.location.href);
-  // Links de recuperação pertencem à página de redefinição, não ao Google.
-  if (url.pathname === CUSTOMER_RESET_PASSWORD_PATH) return null;
-  // Volta do Google do professor(a): quem conclui é o AdminLoginPage, com a
-  // sessão de staff. Sem esta saída, o `code` na URL viraria também uma
-  // sessão de CLIENTE para a mesma conta.
-  if (url.searchParams.get('oauth') === STAFF_OAUTH_MARKER) return null;
-  const hasOAuthMarker =
-    url.searchParams.get('oauth') === 'google' ||
-    url.searchParams.has('code') ||
-    url.hash.includes('access_token=');
-
-  if (!hasOAuthMarker) return null;
-
+  const { code, error: urlError } = readAuthRedirectParams(globalThis.window.location.href);
   const supabase = await getSupabaseBrowserClient();
-  if (!supabase) return null;
 
-  // O cliente já detecta automaticamente (detectSessionInUrl: true).
-  // Esperamos a sessão estar disponível.
-  const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
-  if (sessionError || !sessionData?.session?.access_token) {
+  try {
+    if (!supabase || urlError || !code) return null;
+
+    const { data: exchanged, error: exchangeError } =
+      await supabase.auth.exchangeCodeForSession(code);
+    const accessToken = exchanged?.session?.access_token;
+    if (exchangeError || !accessToken) {
+      throw new Error(GOOGLE_LOGIN_FAILED_MESSAGE);
+    }
+
+    const { response, data } = await apiRequest('/auth/customer/google/callback', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ accessToken }),
+    });
+
+    if (!response.ok || data?.success !== true) {
+      throw apiError(data, GOOGLE_LOGIN_FAILED_MESSAGE);
+    }
+
+    return normalizeUser(data.user);
+  } finally {
     cleanOAuthParamsFromUrl();
-    return null;
+    // A sessão vive no cookie HttpOnly emitido pelo backend. Os tokens do
+    // Supabase saem do navegador em QUALQUER desfecho — sucesso, erro do BFF,
+    // troca recusada ou cancelamento no Google (G3).
+    await clearSupabaseBrowserSession(supabase);
   }
-
-  const accessToken = sessionData.session.access_token;
-
-  const { response, data } = await apiRequest('/auth/customer/google/callback', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    credentials: 'include',
-    body: JSON.stringify({ accessToken }),
-  });
-
-  cleanOAuthParamsFromUrl();
-
-  if (!response.ok || data?.success !== true) {
-    return null;
-  }
-
-  // A sessão agora vive no cookie HttpOnly emitido pelo backend. Removemos
-  // os tokens do Supabase (access/refresh) do localStorage para reduzir a
-  // superfície de exfiltração por XSS — não dependemos mais deles no app.
-  await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
-
-  return normalizeUser(data.user);
 }
 
 function cleanOAuthParamsFromUrl() {
@@ -171,6 +191,8 @@ export async function fetchCustomerSession() {
   const { response, data } = await apiRequest('/auth/customer/session', {
     method: 'GET',
     credentials: 'include',
+    // Dados da conta: nunca do cache de disco do navegador (B3).
+    cache: 'no-store',
   });
 
   if (!response.ok || data?.success !== true || data?.authenticated !== true) {
@@ -255,11 +277,9 @@ export async function confirmAccountDeletion(token) {
 }
 
 export async function logoutCustomerSession() {
-  // Limpa sessão do Supabase no browser (PKCE state, localStorage)
-  const supabase = await getSupabaseBrowserClient();
-  if (supabase) {
-    await supabase.auth.signOut().catch(() => {});
-  }
+  // Limpa o que tiver sobrado da sessão do Supabase no navegador (G3). Nunca
+  // joga, e não baixa o SDK só para isto quando ele nem foi carregado.
+  await clearSupabaseBrowserSession();
   // Limpa cookie HttpOnly do backend. A sessão de verdade é ESTE cookie: se o
   // servidor não confirmou, a pessoa continua logada, e a tela não pode dizer
   // "Sessão encerrada." (LOJA-39). Falha de rede já chega aqui como exceção;

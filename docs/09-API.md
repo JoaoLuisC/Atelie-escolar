@@ -67,7 +67,6 @@ Para a dona da loja, pedidos, clientes, produtos e relatórios vêm recortados a
 | `/api/webhook`                       | POST                          | assinatura MP                       | dispensado (HMAC)                                   |
 | `/api/download`                      | GET                           | token (sessão de outra conta → 403) | 20/10 min por IP+token; 30 tokens/IP                |
 | `/api/validate-coupon`               | POST                          | pública (sessão lida p/ público)    | 20/min por IP; cotação usa `catalog`                |
-| `/api/send-confirmation-email`       | POST                          | pública                             | 5/10 min por IP                                     |
 | `/api/customer-orders`               | GET                           | cliente                             | dispensado (sessão)                                 |
 | `/api/me-delete-account`             | POST                          | cliente                             | 5/min por IP                                        |
 | `/api/me-export-data`                | GET                           | cliente                             | 5/5 min por IP                                      |
@@ -102,7 +101,7 @@ Para a dona da loja, pedidos, clientes, produtos e relatórios vêm recortados a
 | `/api/admin/orders`                  | GET                           | store                               | sessão                                              |
 | `/api/admin/refund-requests`         | GET, PUT                      | store                               | sessão                                              |
 | `/api/admin/settings`                | GET, PUT                      | store (`adminConfig` só admin)      | sessão; mudar 2FA: 5/10 min                         |
-| `/api/admin/upload-url`              | POST                          | store                               | sessão                                              |
+| `/api/admin/upload-url`              | POST                          | staff (professora: só `download`)   | professora comum: 40/hora                           |
 | `/api/admin/ai-assist`               | POST                          | store                               | 30/hora                                             |
 | `/api/admin/sales-study`             | GET, POST                     | store                               | POST: 10/hora                                       |
 | `/api/admin/social-publish`          | GET, POST                     | store                               | POST: 20/hora                                       |
@@ -144,7 +143,7 @@ Produtos ativos, sem query params (filtro, busca e ordenação são do frontend)
       "tags": [],
       "productType": "individual",
       "isKit": false,
-      "soldCount": 3,
+      "salesRank": 1,
       "createdAt": "...",
       "updatedAt": "..."
     }
@@ -153,16 +152,19 @@ Produtos ativos, sem query params (filtro, busca e ordenação são do frontend)
 }
 ```
 
-`soldCount` = soma das quantidades em pedidos com `payment_status = approved`.
+`salesRank` = posição do produto em "mais vendidos" (1 = o que mais vendeu em pedidos com
+`payment_status = approved`; empate e sem venda: o mais novo primeiro). A quantidade vendida não sai
+na resposta pública.
 
 ### `GET /api/product-details`
 
 Um produto ativo. **Query:** `slug` ou `id` (só UUID é tratado como `id`; o resto, inclusive
 número, é buscado como slug).
 
-Resposta `{ success, product }`, com `faq[]`, `reviews[]`, `benefits[]`, `category`, `categorySlug`,
-`kitItems[]`, `panelSizes[]`, `sharedDescription` (`{ title, text }` do setting `productDefaults`,
-ou `null`; falha ao ler a configuração não derruba a resposta) e `descriptionLayout`
+Resposta `{ success, product }`, com `faq[]`, `reviews[]`, `benefits[]`, `category`, `categorySlug`
+(nulos se a categoria estiver desativada; `categoryId` continua), `kitItems[]`, `panelSizes[]`,
+`sharedDescription` (`{ title, text }` do setting `productDefaults`, ou `null`; falha ao ler a
+configuração não derruba a resposta) e `descriptionLayout`
 (`{ descriptionOrder, descriptionAlign, descriptionSize }`). Nunca expõe `download_url`.
 
 ### `GET /api/home-content`
@@ -177,7 +179,8 @@ as páginas (`src/services/store-settings.js`).
 ### `GET /api/home-sections`
 
 Faixas de produtos da home a partir do setting `homeSections` (tipos `category`, `best_sellers`,
-`new_arrivals`; default se vazio): `{ success, sections: [{ key, type, title, link, products }] }`.
+`new_arrivals`; o padrão só entra quando o setting não existe — lista salva vazia = nenhuma faixa):
+`{ success, sections: [{ key, type, title, link, products }] }`.
 
 ### `GET /api/cross-sell`
 
@@ -261,7 +264,8 @@ conta do cliente e envia a confirmação (`lib/order-confirmation.js`). **Body:*
 ```
 
 Em pedido aprovado, link usado ou expirado é reemitido (novo token, +72 h) até 5 downloads por item
-(`download_logs`); acima disso, `available: false`. Pedido inexistente e e-mail que não bate dão o
+(`download_tokens.download_count`, ou `download_logs` se for maior); acima disso, `available: false`.
+A resposta sai com `Cache-Control: no-store`. Pedido inexistente e e-mail que não bate dão o
 mesmo 404 (comparação timing-safe, evento `verify_payment_email_mismatch`).
 
 ### `POST /api/webhook`
@@ -272,16 +276,21 @@ Notificação do Mercado Pago (`{ type, data: { id } }`).
 - Consulta o pagamento na API do MP e casa `external_reference` com `orders.order_code`.
 - `approved` que não reconcilia valor/moeda (`checkPaymentIntegrity`) → 200 sem aprovar, evento
   `payment_amount_mismatch`.
-- `approved` que reconcilia → transição atômica e idempotente para `approved`, tokens de download
-  (72 h), provisionamento da conta, e-mail de confirmação e evento `payment_approved`.
-- `rejected`/`cancelled` → `status=failed` só se o pedido ainda não foi aprovado.
+- `approved` que reconcilia → transição atômica e idempotente para `approved` (só a partir de
+  `pending`/`rejected`/`cancelled`: pedido estornado não volta), tokens de download (72 h),
+  provisionamento da conta, e-mail de confirmação e evento `payment_approved`. Segundo pagamento
+  aprovado no mesmo pedido → evento `duplicate_payment_approved` (erro, alerta); nada é estornado
+  automaticamente.
+- `refunded`/`charged_back` → revoga o pedido e os links só se for o pagamento que o aprovou.
+- `rejected`/`cancelled` → `status=failed` só se o pedido ainda está em aberto.
+- Notificação IPN legada (`topic`, sem assinatura) → 200 sem fazer nada.
 - Reentregas são idempotentes; responde 200.
 
 ### `GET /api/download`
 
-**Query:** `token`. Token de uso único: claim atômico `used=false → true`, signed URL do Storage
-(5 min) e 302 para ela, com `Referrer-Policy: no-referrer` e `Cache-Control: no-store`; grava
-`download_logs`.
+**Query:** `token`. Token de uso único: claim atômico `used=false → true` (soma `download_count` e
+guarda `first_used_at`), signed URL do Storage (5 min) e 302 para ela, com
+`Referrer-Policy: no-referrer` e `Cache-Control: no-store`; grava `download_logs`.
 
 Sem login, o token basta (link do e-mail). Com `customer_session` de **outra** conta (o
 `customer_id` do pedido é diferente), 403 `FORBIDDEN` e evento `download_token_other_customer`, sem
@@ -304,14 +313,6 @@ assinatura falhar (claim devolvido).
 422 com `COUPON_NOT_FOUND`, `COUPON_INACTIVE`, `COUPON_NOT_YET_VALID`, `COUPON_EXPIRED`,
 `COUPON_EXHAUSTED`, `COUPON_MINIMUM_NOT_MET` ou `COUPON_NOT_ELIGIBLE`; `VALIDATION_FAILED` com
 carrinho vazio.
-
-### `POST /api/send-confirmation-email`
-
-Reenvio manual da confirmação do pedido (o envio normal sai do webhook/verify-payment).
-**Body:** `{ orderId, customerName, customerEmail, isNewAccount }`; `orderId` e `customerEmail` são
-obrigatórios. O destinatário é sempre o e-mail gravado no pedido — o do body é ignorado.
-Idempotente por `email_sent_log` (`order_confirmation` + `orderId`). Best-effort: responde 200
-`{ success, sent, skipped, reason }` mesmo quando não envia.
 
 ---
 
@@ -339,7 +340,9 @@ admin_response, created_at, updated_at }], eligibility: [{ orderId, flow, flowRe
   dígitos, espaço e `()+.-`, 8 a 40 caracteres. Fluxo `simple`: categoria
   opcional (padrão `desistencia`). Fluxo `support`: `reasonCategory` em `nao_abre`, `defeito`,
   `diferente_do_anunciado`, `outro` e `reason` com 20 a 2.000 caracteres. Fora disso → 400
-  `VALIDATION_FAILED`. Pedido não aprovado ou de outra conta → 404. Cria com status `open`,
+  `VALIDATION_FAILED`; desistência (sem categoria ou `desistencia`) num pedido que já é `support`
+  → 400 `REFUND_FLOW_CHANGED` com `details.flow`, e o front troca de formulário. Pedido não
+  aprovado ou de outra conta → 404. Cria com status `open`,
   gravando `flow`, `reason_category`, `first_download_at` e `download_count` → 201
   `{ requestId, flow }`. Já existe uma não encerrada (inclusive na corrida, pelo índice único) →
   200 `{ requestId, flow, alreadyRequested: true }`. A ordem é a da regra A3 (rate limit antes da
@@ -349,25 +352,29 @@ admin_response, created_at, updated_at }], eligibility: [{ orderId, flow, flowRe
 
 Perfil do cliente, com `customer_session` (401 `CUSTOMER_SESSION_INVALID` sem ela; schema `profileUpdateSchema` em `validation/customer.schemas.js`). GET devolve `{ user }` com o nome de
 `profiles.display_name`. PUT `{ name }` (2–120 caracteres, espaços colapsados) grava em
-`profiles`, renova o cookie e devolve `{ user }`; perfil inexistente → 404.
+`profiles`, reemite o cookie com o nome novo (sem estender o vencimento) e devolve `{ user }`;
+perfil inexistente → 404. Sessão provisória do checkout: GET devolve só a sessão e PUT → 403.
 
 ### `POST /api/me-delete-account`
 
 Exclusão da própria conta (LGPD) em dois passos, ambos com `customer_session`:
 
 1. Sem body: gera token assinado (HMAC, 1 h) e envia o link de confirmação por e-mail. Contas
-   admin/master → 403.
-2. `{ token }` do mesmo uid: anonimiza a PII dos pedidos (mantém o histórico fiscal), apaga
-   `download_tokens` e `abandoned_carts`, limpa o e-mail em `analytics_events`, apaga o usuário em
-   `auth.users`, descadastra da newsletter, registra `account_self_deleted` e limpa a sessão.
+   admin/master (papel lido no banco) → 403; dona da loja ou professora com produtos → 409.
+2. `{ token }` do mesmo uid: repete a checagem do passo 1 antes de qualquer escrita (409),
+   anonimiza a PII dos pedidos (mantém o histórico fiscal), apaga `download_tokens` e
+   `abandoned_carts`, limpa o e-mail em `analytics_events`, apaga o usuário em `auth.users`, tira o
+   e-mail das listas dos cupons, descadastra da newsletter, registra `account_self_deleted` e
+   limpa a sessão.
 
 ### `GET /api/me-export-data`
 
 Acesso e portabilidade (LGPD art. 18, V). Exige o cookie e confirma o uid em `auth.users`. Devolve
-o titular (nome do perfil), pedidos (com itens e metadados de download), solicitações de devolução
-(`solicitacoesDeDevolucao`), inscrição na newsletter e carrinhos abandonados.
-Não inclui, de propósito, o valor dos tokens de download, eventos de analytics nem registros de
-segurança — o campo `naoIncluido` declara isso. `Cache-Control: no-store`; evento
+o titular (nome do perfil), pedidos (com itens, dados do comprador, atribuição, aceite dos termos,
+metadados e registros de download e eventos ligados ao pedido), solicitações de devolução
+(`solicitacoesDeDevolucao`), inscrição na newsletter, carrinhos abandonados e e-mails enviados
+(`emailsEnviados`). Não inclui, de propósito, o valor dos tokens de download, eventos de navegação
+sem pedido nem registros de segurança — o campo `naoIncluido` declara isso. `Cache-Control: no-store`; evento
 `customer_data_exported` sem PII.
 
 ### Autenticação de cliente
@@ -387,9 +394,11 @@ segurança — o campo `naoIncluido` declara isso. `Cache-Control: no-store`; ev
 
 ### `POST /api/subscribe`
 
-**Body:** `{ email, source?, attribution? }`. Double opt-in: cria ou reativa o inscrito com
-`confirmed=false` e envia o e-mail de confirmação. Já confirmado → `{ success, alreadyConfirmed:
-true }`; reenvio em menos de 1 h reusa o token.
+**Body:** `{ email, source?, attribution? }`. Double opt-in: cria o inscrito com `confirmed=false`
+e envia o e-mail de confirmação. Quem saiu continua descadastrado até clicar no link novo. Já
+confirmado → `{ success, alreadyConfirmed: true }`; pedido repetido em menos de 24 h reusa o token
+e, se o e-mail já saiu, responde `{ success, alreadySent: true }` sem mandar outro. 503 se o e-mail
+não sair.
 
 ### `GET /api/confirm-subscription`
 
@@ -413,14 +422,17 @@ message }`. Mensagem sempre neutra; 400 para token malformado.
 **Body:** `{ event_name, session_id, properties }`. `event_name` precisa estar em
 `CLIENT_ALLOWED_EVENTS` (`lib/analytics-events.js`): `view_item`, `add_to_cart`,
 `remove_from_cart`, `view_cart`, `view_catalog`, `begin_checkout`, `client_error`. Chaves com PII
-em `properties` são removidas. Responde sempre 204 — evento recusado ou erro interno também.
+em `properties` são removidas; chaves com mais de 64 caracteres são cortadas e evento acima de 4 KB é
+descartado. Corpo acima de 16 KB → 413. Fora isso, responde sempre 204 — evento recusado ou erro
+interno também.
 Eventos de servidor (`checkout_initiated`, `payment_approved`…) são gravados pelos próprios
 handlers.
 
 ### `POST /api/abandoned-cart`
 
 **Body:** `{ email, sessionId, items, attribution }` (até 20 itens; `total_amount` recalculado).
-Upsert por `(email, session_id)`; atualizar o carrinho zera `reminder_sent_at`. Responde 204.
+Upsert por `(email, session_id)` entre os carrinhos não recuperados (o recuperado fica como está e
+o novo ganha linha própria); atualizar o carrinho zera `reminder_sent_at`. Responde 204.
 
 ---
 
@@ -468,16 +480,16 @@ Todas as respostas do painel saem `private, no-store`. Toda escrita grava audito
 | `/api/admin/cohort`          | GET                           | Retenção por coorte mensal (`?months=`, 1–36)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `/api/admin/funnel`          | GET                           | Funil por sessão + atribuição UTM (`?days=`, 1–180)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `/api/admin/segments`        | GET                           | Segmentação agregada de inscritos, sem lista de e-mails                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `/api/admin/products`        | GET, POST, PUT, PATCH, DELETE | Lista (ou `?id=`), cria, atualiza, altera parcialmente e remove. Categoria precisa existir (UUID ou slug), senão 400. Produto criado pela dona já nasce com o `seller_id` dela                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `/api/admin/products`        | GET, POST, PUT, PATCH, DELETE | Lista (ou `?id=`), cria, atualiza, altera parcialmente e remove. Categoria precisa existir (UUID ou slug), senão 400. Produto criado pela dona já nasce com o `seller_id` dela; o criado pelo admin da plataforma nasce da dona (`settings.storeOwner`)                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `/api/admin/categories`      | GET, POST, PUT, DELETE        | CRUD de categorias (slug normalizado; 409 em duplicata)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `/api/admin/coupons`         | GET, POST, PUT, DELETE        | CRUD de cupons. Campos: `code`, `discountType`, `discountValue`, `validFrom` (data pura = 00:00 de Brasília), `validUntil` (23:59:59 de Brasília), `maxUses`, `maxUsesPerCustomer` (≥ 1 ou vazio), `minOrderAmount`, `audience` (`all`, `customers`, `new_customers`, `returning_customers`, `emails`, `purchase_milestone`), `eligibleEmails` (obrigatório em `emails`, até 500), `purchasesRequired` (obrigatório em `purchase_milestone`), `active`                                                                                                                                                                                                                                                |
 | `/api/admin/orders`          | GET                           | Pedidos com itens; `?status=` filtra por `payment_status`. Para a dona, só pedidos com material dela                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `/api/admin/refund-requests` | GET, PUT                      | GET: solicitações com `flow`, `reason_category`, `first_download_at`, `download_count`, `firstDownloadIp` (IP do 1º download, de `download_logs`) e `order: { order_code, customer_name, customer_email }`, só dos pedidos no recorte da professora. PUT `{ id, status, response }` (schema `refundRequestUpdateSchema`) — `status` em `open`, `contacted`, `accepted`, `declined`, `resolved`; resposta até 4.000 — grava e audita (`refund_request`); pedido fora do recorte → 403; reabrir quando já há outra ativa no pedido → 409. Não estorna                                                                                                                                                   |
 | `/api/admin/settings`        | GET, PUT                      | `?key=` entre `homeSections`, `homeContent`, `productDefaults` e `adminConfig`. `homeContent`/`productDefaults` são limpos no PUT (`lib/store-content.js`; descartes voltam em `ignoredFields`). `adminConfig` (TOTP, PIN) é só de admin (403 para a dona), nunca devolve segredos (`has2FA`/`hasPin`) e mudar o 2º fator exige o fator vigente (`SECOND_FACTOR_REQUIRED`)                                                                                                                                                                                                                                                                                                                            |
-| `/api/admin/upload-url`      | POST                          | `{ kind, action }` com `kind` = `image`, `video` ou `download` e `action` = `sign` (padrão, gera signed upload URL) ou `confirm` (confere o objeto enviado). Whitelist de extensão/MIME; SVG/HTML barrados em bucket público                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `/api/admin/upload-url`      | POST                          | `{ kind, action }` com `kind` = `image`, `video` ou `download` e `action` = `sign` (padrão, gera signed upload URL) ou `confirm` (confere o objeto enviado). Whitelist de extensão/MIME; SVG/HTML barrados em bucket público. Qualquer staff: sessão `seller` grava em `<seller_id>/…`; professora que não é a dona só envia `download`                                                                                                                                                                                                                                                                                                                                                               |
 | `/api/admin/ai-assist`       | POST                          | `{ task, input }`, `task` = `productCopy` (descrição, benefícios, FAQ), `productSeo` (nome, Google, faixa de preço) ou uma parte da Página da loja — `homeHero`, `homeCatalog`, `homeHowItWorks`, `homeSocialProof`, `homeFooter`, `homeSeo` (o "Aprimorar seção" do editor; recebe `input.currentText` com os textos atuais e devolve só os campos daquela parte; nunca inventa depoimento nem número). Só gera no clique, nada é gravado. Cota do Gemini → 429 `RATE_LIMITED`; IA indisponível → 503                                                                                                                                                                                                |
-| `/api/admin/sales-study`     | GET, POST                     | GET: última análise (`settings.salesStudy`) + `aiConfigured`. POST `{ days }` (7–90, padrão 30): recalcula período atual × anterior e pede a leitura ao Gemini; sem IA, volta os números e `aiError` (`INSUFFICIENT_DATA`, `AI_NOT_CONFIGURED`, `AI_QUOTA`, `AI_FAILED`)                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `/api/admin/social-publish`  | GET, POST                     | GET: `{ platforms: { facebook, instagram, pinterest, tiktok, whatsapp } }`, `true` se as variáveis da rede existem (nunca o token). POST `{ platform, caption (até 2.200), mediaUrl?, link?, title?, recipient?, privacy?, videoSize? }`: só `https://`; rede sem variáveis → 503. Facebook (foto ou post), Instagram e Pinterest (imagem obrigatória, até 8 MB), TikTok (vídeo até 64 MB; consulta `creator_info` e só aceita a privacidade permitida; devolve o `upload_url` para o navegador enviar o vídeo), WhatsApp (`recipient` com DDI, 8–15 dígitos). Erros: 400 entrada, 422 token vencido/sem permissão ou mídia recusada, 429 limite da rede, 502 rede fora/timeout. Audita sem a legenda |
+| `/api/admin/sales-study`     | GET, POST                     | GET: última análise (`settings.salesStudy`) + `aiConfigured`. POST `{ days }` (7–90, padrão 30): recalcula período atual × anterior e pede a leitura ao Gemini; sem IA, volta os números e `aiError` (`INSUFFICIENT_DATA`, `AI_NOT_CONFIGURED`, `AI_QUOTA`, `AI_TIMEOUT`, `AI_FAILED`)                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `/api/admin/social-publish`  | GET, POST                     | GET: `{ platforms: { facebook, instagram, pinterest, tiktok, whatsapp } }`, `true` se a rede tem variáveis (nunca o token). POST `{ platform, caption (até 2.200), mediaUrl?, link?, title?, recipient?, privacy?, videoSize? }`: `mediaUrl` só do Storage público do projeto; rede sem variáveis → 503. Facebook (foto ou post), Instagram e Pinterest (imagem até 8 MB), TikTok (vídeo até 64 MB; só a privacidade de `creator_info`; devolve o `upload_url` e, depois do envio, POST `{ action: "confirm-upload", publishId }` audita), WhatsApp (`recipient` com DDI). Erros: 400 entrada, 422 token/permissão ou mídia recusada, 429 limite da rede, 502 rede fora/timeout. Audita sem a legenda |
 | `/api/admin/cleanup-events`  | POST                          | RPC `cleanup_old_analytics_events` (remove eventos com mais de 180 dias)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 
 ### Só admin (`ensureAdminSession`)
@@ -486,7 +498,7 @@ Todas as respostas do painel saem `private, no-store`. Toda escrita grava audito
 | --------------------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `/api/admin/users`          | GET, PUT, DELETE | Lista e edita perfis (papel só entre os atribuíveis). DELETE revoga o acesso: bane o login em `auth.users` e apaga o perfil, mantendo os pedidos. Contas admin/master → 403 |
 | `/api/admin/product-seller` | PUT              | `{ productId, sellerId }`: atribui o produto a um perfil `seller` (400 se não for)                                                                                          |
-| `/api/admin/store-owner`    | GET, PUT         | GET `{ sellerId }` da dona da loja; PUT `{ sellerId }` (precisa ser `seller`). Vale no próximo login dela                                                                   |
+| `/api/admin/store-owner`    | GET, PUT         | GET `{ sellerId }` da dona da loja; PUT `{ sellerId }` (precisa ser `seller`). Derruba a sessão da antiga e da nova                                                         |
 
 ### Conta e área do professor
 
@@ -494,7 +506,7 @@ Todas as respostas do painel saem `private, no-store`. Toda escrita grava audito
 | ------------------------ | -------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `/api/teacher/account`   | GET, PUT, POST | staff  | GET `{ account: { email, displayName, role, storeOwner, provider, createdAt } }`. PUT `{ displayName }` (1–80). POST `{ action: "change-password", currentPassword, newPassword }` troca na hora; POST `{ action: "change-email", currentPassword, newEmail }` dispara o link de confirmação do Supabase (o e-mail muda no clique). As duas conferem a senha atual por login real (`lib/staff-account.js`); senha errada → 400 + `staff_reauth_failed` |
 | `/api/teacher/dashboard` | GET            | seller | Produtos do professor com vendas e receita (só `approved`), categorias e resumo                                                                                                                                                                                                                                                                                                                                                                        |
-| `/api/teacher/products`  | POST, PATCH    | seller | POST cria produto do professor (`name`, `price`, `description`, `downloadUrl` validado por `lib/product-media.js`, `categoryId`), já ativo. PATCH `{ id, active }` só no próprio produto (senão 404). As duas escritas entram no audit log                                                                                                                                                                                                             |
+| `/api/teacher/products`  | POST, PATCH    | seller | POST cria produto do professor (`name`, `price`, `description`, `downloadUrl` obrigatório e na pasta `product_files/<seller_id>/`, `categoryId`), fora da loja até o admin publicar. PATCH `{ id, active }` só no próprio produto (senão 404; ativar antes da aprovação → 409). As duas escritas entram no audit log                                                                                                                                   |
 
 ---
 
@@ -516,10 +528,10 @@ Todas as respostas do painel saem `private, no-store`. Toda escrita grava audito
 | ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 400  | Payload ou query inválido (`VALIDATION_FAILED`)                                                                                                                                                       |
 | 401  | Sessão ausente/expirada; token de download inválido, usado ou expirado; assinatura do webhook; `X-Cron-Secret` errado                                                                                 |
-| 403  | Papel sem acesso; download com sessão de outra conta; devolução fora do recorte da professora; logout cross-origin; editar/excluir admin/master em `users`; `me-delete-account` de conta admin/master |
+| 403  | Papel sem acesso; download com sessão de outra conta; devolução fora do recorte da professora; login/logout cross-origin; editar/excluir admin/master em `users`; `me-delete-account` de admin/master |
 | 404  | Recurso inexistente ou de outro professor; pedido aprovado não encontrado na devolução; `verify-payment` com e-mail que não bate; `/api/*` sem rota                                                   |
 | 405  | Método não permitido (header `Allow`)                                                                                                                                                                 |
-| 409  | Duplicata (slug de categoria); confirmação de inscrição descadastrada                                                                                                                                 |
+| 409  | Duplicata (slug de categoria); confirmação de inscrição descadastrada; excluir ou rebaixar professora com produtos (`users`, `me-delete-account`); `me-delete-account` da dona da loja                |
 | 410  | Link de confirmação expirado (`CONFIRMATION_EXPIRED`)                                                                                                                                                 |
 | 422  | Cupom não aplicável em `/api/validate-coupon` ou `/api/create-payment`; rede social recusou a publicação                                                                                              |
 | 429  | Rate limit (`RATE_LIMITED`); também cota esgotada do Gemini ou limite da rede social                                                                                                                  |

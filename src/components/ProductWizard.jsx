@@ -855,6 +855,17 @@ function AssetUploader({ kind, accept, label, value, onChange, onRemove, pushToa
     setError('');
   }
 
+  function applyYoutubeLink() {
+    const link = String(youtubeLink || '').trim();
+    if (!YOUTUBE_URL.test(link)) {
+      setError('Cole um link do YouTube (youtube.com/watch?v=… ou youtu.be/…).');
+      return;
+    }
+    setError('');
+    setYoutubeLink('');
+    onChange(link);
+  }
+
   return (
     <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3">
       <div className="flex items-center gap-3">
@@ -935,20 +946,10 @@ function AssetUploader({ kind, accept, label, value, onChange, onRemove, pushToa
       </div>
 
       {kind === 'video' ? (
-        <form
-          className="mt-2 flex flex-wrap items-center gap-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            const link = String(youtubeLink || '').trim();
-            if (!YOUTUBE_URL.test(link)) {
-              setError('Cole um link do YouTube (youtube.com/watch?v=… ou youtu.be/…).');
-              return;
-            }
-            setError('');
-            setYoutubeLink('');
-            onChange(link);
-          }}
-        >
+        // `div`, não `form` (M41): este bloco fica DENTRO do form do wizard
+        // (ModalWizard). Form aninhado mandava o submit para o de fora — "Usar
+        // link" e o Enter pulavam de passo e o link sumia sem aviso.
+        <div className="mt-2 flex flex-wrap items-center gap-2">
           <label className="sr-only" htmlFor={`${label}-youtube`}>
             Link do YouTube para {label}
           </label>
@@ -957,16 +958,23 @@ function AssetUploader({ kind, accept, label, value, onChange, onRemove, pushToa
             type="url"
             value={youtubeLink}
             onChange={(event) => setYoutubeLink(event.target.value)}
+            onKeyDown={(event) => {
+              // Enter aqui usa o link; sem isso ele submeteria o wizard.
+              if (event.key !== 'Enter') return;
+              event.preventDefault();
+              applyYoutubeLink();
+            }}
             placeholder="Ou cole um link do YouTube"
             className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
           />
           <button
-            type="submit"
+            type="button"
+            onClick={applyYoutubeLink}
             className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
           >
             Usar link
           </button>
-        </form>
+        </div>
       ) : null}
 
       <input ref={inputRef} type="file" accept={accept} onChange={handleFile} className="hidden" />

@@ -45,6 +45,8 @@ function installAdminSession({ authorized = true } = {}) {
   installModuleMock('../../lib/admin-session', {
     ensureAdminSession: vi.fn(() => authorized),
     ensureStoreSession: vi.fn(() => authorized),
+    ensureStaffSession: vi.fn(() => authorized),
+    canManageStore: () => true,
     getStaffSession: () => ({ role: 'admin', email: 'admin@teste.com' }),
     ADMIN_ROLES: new Set(['admin', 'master']),
     setAdminCorsHeaders: () => {},

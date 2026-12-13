@@ -2,7 +2,12 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { SecurityTab } from '../SecurityTab';
-import { buildOtpAuthUri, generateTotpSecret, securitySaveProblem } from '../security-rules';
+import {
+  buildOtpAuthUri,
+  generateTotpSecret,
+  normalizeTotpSecret,
+  securitySaveProblem,
+} from '../security-rules';
 
 // ════════════════════════════════════════════════════════════════════
 // ADM-38/ADM-49 da validação de 2026-10-01 — a aba que podia trancar o admin
@@ -158,6 +163,20 @@ describe('código por e-mail e QR code', () => {
     expect(params.get('issuer')).toBe('Ateliê da Escola');
     expect(params.get('digits')).toBe('6');
     expect(params.get('period')).toBe('30');
+  });
+
+  // B26 da revisão de 12/12: o servidor tira espaços E hífens; o QR tirava só
+  // os espaços e saía com hífens, que apps mais rígidos recusam.
+  it('o QR usa o segredo normalizado como o servidor grava (sem hífens)', () => {
+    const uri = buildOtpAuthUri({ secret: 'jbsw-y3dp-ehpk-3pxp', account: 'painel' });
+    expect(new URL(uri).searchParams.get('secret')).toBe('JBSWY3DPEHPK3PXP');
+  });
+
+  it('normalizeTotpSecret mede os 16 caracteres depois de normalizar', () => {
+    expect(normalizeTotpSecret(' jbsw-y3dp ehpk-3pxp ')).toBe('JBSWY3DPEHPK3PXP');
+    // 16 com os hífens, 13 sem: não alcança o mínimo do servidor.
+    expect(normalizeTotpSecret('JBS-WY3-DPE-HPK3').length).toBeLessThan(16);
+    expect(normalizeTotpSecret(null)).toBe('');
   });
 
   it('a caixa do e-mail reflete a config e segue como allowEmailCode ao salvar', async () => {

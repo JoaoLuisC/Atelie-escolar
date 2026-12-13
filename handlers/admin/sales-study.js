@@ -17,6 +17,7 @@ const {
 const { readSettingValue } = require('../../lib/store-content');
 const { buildSalesStudyData, generateInsights, hasEnoughData } = require('../../lib/sales-study');
 const { getSellerScope } = require('../../lib/seller-scope');
+const { aiErrorCode } = require('../../lib/gemini');
 
 const log = createLogger('admin-sales-study');
 
@@ -37,6 +38,8 @@ const AI_MESSAGES = Object.freeze({
   AI_NOT_CONFIGURED:
     'A IA ainda não está configurada neste ambiente (GEMINI_API_KEY). Os números abaixo continuam valendo.',
   AI_QUOTA: 'A cota gratuita da IA acabou por agora. Tente de novo mais tarde.',
+  AI_TIMEOUT:
+    'A IA demorou demais para responder. Os números abaixo continuam valendo; tente gerar de novo em alguns minutos.',
   AI_FAILED: 'A IA não conseguiu responder agora. Tente de novo em alguns minutos.',
 });
 
@@ -99,7 +102,10 @@ module.exports = async function adminSalesStudyHandler(req, res) {
       try {
         ({ insights, model } = await generateInsights(data));
       } catch (error) {
-        aiError = error?.code || 'AI_FAILED';
+        // Só códigos conhecidos: um `code` alheio (o 23 do tempo-limite do
+        // fetch, por exemplo) era gravado como estava e a tela ficava sem
+        // mensagem nenhuma (B9).
+        aiError = aiErrorCode(error);
       }
     }
 

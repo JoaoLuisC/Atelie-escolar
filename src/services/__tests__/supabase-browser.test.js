@@ -61,7 +61,7 @@ describe('getSupabaseBrowserClient (§1.1)', () => {
     expect(primeiro).toBe(segundo);
   });
 
-  it('mantém o fluxo PKCE e a persistência de sessão', async () => {
+  it('PKCE, sessão no sessionStorage e troca do code só explícita (G3)', async () => {
     const { getSupabaseBrowserClient } = await loadModule();
     await getSupabaseBrowserClient();
 
@@ -69,8 +69,11 @@ describe('getSupabaseBrowserClient (§1.1)', () => {
       auth: {
         autoRefreshToken: true,
         persistSession: true,
-        detectSessionInUrl: true,
+        // Com a troca automática, uma falha deixava a sessão ANTIGA no lugar.
+        detectSessionInUrl: false,
         flowType: 'pkce',
+        // Morre com a aba: o próximo no computador da escola não herda nada.
+        storage: globalThis.sessionStorage,
       },
     });
   });
@@ -82,6 +85,96 @@ describe('getSupabaseBrowserClient (§1.1)', () => {
 
     await expect(getSupabaseBrowserClient()).resolves.toBeNull();
     expect(createClient).not.toHaveBeenCalled();
+  });
+});
+
+describe('limpeza da sessão do Supabase (G3)', () => {
+  const KEY = 'sb-projeto-auth-token';
+
+  beforeEach(() => {
+    createClient.mockClear();
+    vi.stubEnv('VITE_SUPABASE_URL', 'https://projeto.supabase.co');
+    vi.stubEnv('VITE_SUPABASE_ANON_KEY', 'anon-key-de-teste');
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  function guardarSessao(storage) {
+    storage.setItem(KEY, '{"access_token":"a","refresh_token":"r"}');
+    storage.setItem(`${KEY}-code-verifier`, 'verifier');
+    storage.setItem(`${KEY}-user`, '{"id":"u"}');
+  }
+
+  it('faz signOut local e apaga os tokens dos dois storages', async () => {
+    const { clearSupabaseBrowserSession } = await loadModule();
+    guardarSessao(sessionStorage);
+    guardarSessao(localStorage);
+    const signOut = vi.fn(async () => ({ error: null }));
+
+    await clearSupabaseBrowserSession({ auth: { signOut, storageKey: KEY } });
+
+    expect(signOut).toHaveBeenCalledWith({ scope: 'local' });
+    for (const storage of [sessionStorage, localStorage]) {
+      expect(storage.getItem(KEY)).toBeNull();
+      expect(storage.getItem(`${KEY}-code-verifier`)).toBeNull();
+      expect(storage.getItem(`${KEY}-user`)).toBeNull();
+    }
+  });
+
+  it('apaga os tokens mesmo quando o signOut falha (o SDK os manteria)', async () => {
+    const { clearSupabaseBrowserSession } = await loadModule();
+    guardarSessao(sessionStorage);
+    const signOut = vi.fn(async () => {
+      throw new TypeError('Failed to fetch');
+    });
+
+    await clearSupabaseBrowserSession({ auth: { signOut, storageKey: KEY } });
+
+    expect(sessionStorage.getItem(KEY)).toBeNull();
+  });
+
+  it('sem cliente carregado, não baixa o SDK: só apaga as chaves', async () => {
+    const { clearSupabaseBrowserSession } = await loadModule();
+    guardarSessao(sessionStorage);
+
+    await clearSupabaseBrowserSession();
+
+    expect(createClient).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem(KEY)).toBeNull();
+  });
+
+  it('purgeLegacySupabaseStorage tira do localStorage os tokens da versão anterior', async () => {
+    const { purgeLegacySupabaseStorage } = await loadModule();
+    guardarSessao(localStorage);
+    localStorage.setItem('cart', '[]');
+
+    purgeLegacySupabaseStorage();
+
+    expect(localStorage.getItem(KEY)).toBeNull();
+    expect(localStorage.getItem(`${KEY}-code-verifier`)).toBeNull();
+    expect(localStorage.getItem('cart')).toBe('[]');
+  });
+
+  it('readAuthRedirectParams lê o code e o erro do provedor (query ou fragmento)', async () => {
+    const { readAuthRedirectParams } = await loadModule();
+
+    expect(readAuthRedirectParams('https://loja.test/login?oauth=google&code=abc')).toEqual({
+      code: 'abc',
+      error: '',
+    });
+    expect(
+      readAuthRedirectParams('https://loja.test/login?oauth=google&error=access_denied'),
+    ).toEqual({ code: '', error: 'access_denied' });
+    expect(
+      readAuthRedirectParams('https://loja.test/reset#error_code=otp_expired&error=x').error,
+    ).toBe('x');
+    expect(readAuthRedirectParams('https://loja.test/login#error_description=falhou').error).toBe(
+      'unspecified_error',
+    );
   });
 });
 

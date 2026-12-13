@@ -106,6 +106,81 @@ describe('analytics.trackPurchaseOnce', () => {
 
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });
+
+  it('a marca é PERSISTENTE: outra aba (ou um F5) não manda o mesmo pedido de novo (M39)', () => {
+    // A aba do Mercado Pago volta com um `Set` vazio; o localStorage é o mesmo.
+    globalThis.localStorage.setItem('trackedPurchases', JSON.stringify(['ORD-OUTRA-ABA']));
+
+    trackPurchaseOnce('ORD-OUTRA-ABA', { value: 10 });
+
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+
+  it('grava a marca do pedido enviado, e a lista não cresce sem limite', () => {
+    globalThis.localStorage.setItem(
+      'trackedPurchases',
+      JSON.stringify(Array.from({ length: 50 }, (_, i) => `ORD-V${i}`)),
+    );
+
+    trackPurchaseOnce('ORD-NOVO', { value: 10 });
+
+    const marcas = JSON.parse(globalThis.localStorage.getItem('trackedPurchases'));
+    expect(marcas).toContain('ORD-NOVO');
+    expect(marcas).toHaveLength(50);
+    expect(marcas).not.toContain('ORD-V0');
+  });
+});
+
+describe('analytics · Pixel do Meta', () => {
+  let fbq;
+
+  async function carregarComPixel(url = '/') {
+    vi.stubEnv('VITE_META_PIXEL_ID', '123456');
+    vi.stubEnv('VITE_GA4_ID', '');
+    globalThis.window.history.replaceState({}, '', url);
+    grantConsent();
+    fbq = vi.fn();
+    globalThis.window.fbq = fbq;
+    vi.resetModules();
+    const modulo = await import('../analytics');
+    modulo.initAnalytics();
+    return modulo;
+  }
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    delete globalThis.window.fbq;
+    globalThis.window.history.replaceState({}, '', '/');
+  });
+
+  it('desliga a configuração automática ANTES do init (B19)', async () => {
+    await carregarComPixel();
+
+    const chamadas = fbq.mock.calls.map((args) => args.slice(0, 2).join(':'));
+    expect(fbq).toHaveBeenCalledWith('set', 'autoConfig', false, '123456');
+    expect(chamadas.indexOf('set:autoConfig')).toBeLessThan(chamadas.indexOf('init:123456'));
+    expect(fbq).toHaveBeenCalledWith('track', 'PageView');
+  });
+
+  it('não manda PageView com token de login na URL (B19)', async () => {
+    await carregarComPixel('/reset-password?token_hash=segredo&type=recovery');
+
+    expect(fbq).toHaveBeenCalledWith('init', '123456');
+    expect(fbq).not.toHaveBeenCalledWith('track', 'PageView');
+  });
+
+  it('Purchase vai com eventID estável por pedido (M39)', async () => {
+    const { trackPurchaseOnce: track } = await carregarComPixel();
+
+    track('ORD-77', { currency: 'BRL', value: 20, items: [{ item_id: 'p1' }] });
+
+    expect(fbq).toHaveBeenCalledWith(
+      'track',
+      'Purchase',
+      expect.objectContaining({ value: 20, currency: 'BRL', content_ids: ['p1'] }),
+      { eventID: 'purchase-ORD-77' },
+    );
+  });
 });
 
 describe('analytics.trackEvent', () => {

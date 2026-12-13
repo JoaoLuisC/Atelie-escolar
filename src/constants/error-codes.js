@@ -37,7 +37,13 @@ export const ERROR_CODES = Object.freeze({
   // Inscrição.
   CONFIRMATION_EXPIRED: 'CONFIRMATION_EXPIRED',
 
+  // Devolução — o fluxo mudou (baixou ou venceu o prazo): a tela troca de formulário.
+  REFUND_FLOW_CHANGED: 'REFUND_FLOW_CHANGED',
+
   // Genéricos úteis para o cliente.
+  // CONFLICT: a ação esbarra no estado atual (ex.: remover professora que
+  // ainda tem produtos — M24); a tela mostra a orientação, não "erro".
+  CONFLICT: 'CONFLICT',
   NOT_FOUND: 'NOT_FOUND',
   ORDER_NOT_FOUND: 'ORDER_NOT_FOUND',
   RATE_LIMITED: 'RATE_LIMITED',

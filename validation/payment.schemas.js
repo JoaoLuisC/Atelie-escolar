@@ -12,6 +12,7 @@
 const { z } = require('zod');
 
 const {
+  COUPON_CODE_MAX_LENGTH,
   MAX_NAME_LENGTH,
   MAX_PHONE_LENGTH,
   cleanString,
@@ -113,9 +114,14 @@ const cartItemsSchema = z
 const createPaymentSchema = z.object({
   items: cartItemsSchema,
   customer: customerSchema,
+  // Acima do teto é RECUSADO, não cortado (B14): cortar fazia valer o cupom
+  // cujo código fosse igual ao prefixo.
   couponCode: z
     .unknown()
-    .transform((value) => cleanText(value).toUpperCase().slice(0, 40))
+    .transform((value) => cleanText(value).toUpperCase())
+    .refine((value) => value.length <= COUPON_CODE_MAX_LENGTH, {
+      error: 'Código de cupom inválido.',
+    })
     .default(''),
   attribution: z.unknown().optional(),
   // Caixa de ciência do checkout (Termos, seção 7): o download é liberado na
@@ -138,7 +144,9 @@ const validateCouponSchema = z.object({
     .unknown()
     .transform((value) => cleanText(value).toUpperCase())
     .refine((value) => value.length > 0, { error: 'Informe o código do cupom.' })
-    .refine((value) => value.length <= 40, { error: 'Código de cupom inválido.' }),
+    .refine((value) => value.length <= COUPON_CODE_MAX_LENGTH, {
+      error: 'Código de cupom inválido.',
+    }),
   items: z
     .array(
       z.object({

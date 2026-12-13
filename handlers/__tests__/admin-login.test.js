@@ -46,9 +46,12 @@ const IP = '203.0.113.7';
 let res;
 let handler;
 let enforceRateLimit;
+let enforceAccountThrottle;
+let recordAccountFailure;
 let recordSecurityEvent;
 let signInWithPassword;
 let getProfileRoleByEmail;
+let getProfileRoleByUserId;
 let rpcRespostas;
 let rpcChamadas;
 let adminConfig;
@@ -59,7 +62,13 @@ function createReq(body = {}, headers = {}) {
   return {
     method: 'POST',
     body: { email: EMAIL, password: SENHA, ...body },
-    headers: { 'user-agent': 'vitest', 'x-real-ip': IP, ...headers },
+    // Origem da própria loja: o login recusa pedido de outro site (M9).
+    headers: {
+      'user-agent': 'vitest',
+      'x-real-ip': IP,
+      origin: 'http://localhost:5173',
+      ...headers,
+    },
     socket: { remoteAddress: IP },
   };
 }
@@ -121,18 +130,26 @@ beforeEach(() => {
   });
 
   enforceRateLimit = vi.fn(async () => ({ blocked: false, failOpen: false }));
-  installPartialMock('../../lib/rate-limit', { enforceRateLimit });
+  enforceAccountThrottle = vi.fn(async () => ({ blocked: false, failOpen: false, failures: 0 }));
+  recordAccountFailure = vi.fn(async () => true);
+  installPartialMock('../../lib/rate-limit', {
+    enforceRateLimit,
+    enforceAccountThrottle,
+    recordAccountFailure,
+  });
 
   signInWithPassword = vi.fn(async () => ({
     data: { user: { id: 'uid-1', email: EMAIL } },
     error: null,
   }));
+  // O papel vem SÓ pelo id da conta (B32). A busca por e-mail continua
+  // mockada para o teste provar que ela não é mais consultada.
+  getProfileRoleByUserId = vi.fn(async () => 'ADMIN');
   getProfileRoleByEmail = vi.fn(async () => 'ADMIN');
   installModuleMock('../../services/supabase-auth', {
     getAnonClient: () => ({ auth: { signInWithPassword } }),
     getProfileRoleByEmail,
-    // Sem perfil pelo id: cai na busca por e-mail, que é o que estes testes controlam.
-    getProfileRoleByUserId: vi.fn(async () => null),
+    getProfileRoleByUserId,
   });
 
   installPartialMock('../../lib/supabase', {
@@ -185,6 +202,28 @@ describe('contrato de entrada', () => {
       expect.objectContaining({ email: EMAIL.toLowerCase() }),
     );
   });
+
+  // M9: um <form> de outro site com as credenciais do ATACANTE logava a
+  // vítima na conta dele (a navegação top-level grava o cookie mesmo com
+  // SameSite=Strict).
+  it('pedido vindo de outro site é 403 e não autentica nem grava cookie', async () => {
+    const resposta = await login({}, { origin: 'https://site-do-atacante.example' });
+
+    expectApiError(resposta, { status: 403, code: 'FORBIDDEN' });
+    expect(signInWithPassword).not.toHaveBeenCalled();
+    expect(enforceRateLimit).not.toHaveBeenCalled();
+    expect(resposta.headers['Set-Cookie']).toBeUndefined();
+  });
+
+  it('pedido sem Origin nem Referer também é recusado', async () => {
+    res = createMockRes();
+    const req = createReq();
+    delete req.headers.origin;
+    await handler(req, res);
+
+    expectApiError(res, { status: 403, code: 'FORBIDDEN' });
+    expect(signInWithPassword).not.toHaveBeenCalled();
+  });
 });
 
 describe('credenciais', () => {
@@ -217,13 +256,26 @@ describe('credenciais', () => {
 
     expect(resposta.headers['Set-Cookie']).toBeUndefined();
   });
+
+  // B32: a reserva por e-mail podia achar o perfil de OUTRA conta (e-mail
+  // desatualizado em profiles) e dar o papel dela a quem hoje tem o e-mail.
+  it('papel vem só do perfil da própria conta: sem perfil pelo id, não entra', async () => {
+    getProfileRoleByUserId.mockResolvedValueOnce(null);
+
+    const resposta = await login();
+
+    expectApiError(resposta, { status: 401, code: 'UNAUTHORIZED' });
+    expect(getProfileRoleByUserId).toHaveBeenCalledWith('uid-1');
+    expect(getProfileRoleByEmail).not.toHaveBeenCalled();
+    expect(resposta.headers['Set-Cookie']).toBeUndefined();
+  });
 });
 
 describe('gate de papel — a resposta não pode vazar que a senha estava certa', () => {
   it.each([['CUSTOMER'], [''], [null]])(
     'papel %s recebe 401 com a MESMA resposta de senha errada',
     async (papel) => {
-      getProfileRoleByEmail.mockResolvedValueOnce(papel);
+      getProfileRoleByUserId.mockResolvedValueOnce(papel);
       const naoAdmin = await login();
 
       signInWithPassword.mockResolvedValueOnce({ data: null, error: { message: 'invalid' } });
@@ -238,7 +290,7 @@ describe('gate de papel — a resposta não pode vazar que a senha estava certa'
   );
 
   it('o motivo verdadeiro fica só no log de segurança', async () => {
-    getProfileRoleByEmail.mockResolvedValueOnce('CUSTOMER');
+    getProfileRoleByUserId.mockResolvedValueOnce('CUSTOMER');
 
     await login();
 
@@ -252,7 +304,7 @@ describe('gate de papel — a resposta não pode vazar que a senha estava certa'
   it.each([['admin'], ['ADMIN'], ['master'], ['Master'], ['seller'], ['SELLER']])(
     'papel %s é aceito',
     async (papel) => {
-      getProfileRoleByEmail.mockResolvedValueOnce(papel);
+      getProfileRoleByUserId.mockResolvedValueOnce(papel);
 
       const resposta = await login();
 
@@ -272,23 +324,40 @@ describe('escolha do balde de rate limit', () => {
     );
   });
 
-  it('com desafio válido, conta no balde do 2º FATOR, por IP+conta', async () => {
+  it('com desafio válido, conta no balde do 2º FATOR, só pela CONTA', async () => {
     adminConfig = { requireSecondFactor: true, fallbackPin: hashPin(PIN) };
     const challengeToken = await obterDesafio();
     enforceRateLimit.mockClear();
+    enforceAccountThrottle.mockClear();
 
     await login({ challengeToken, factorCode: PIN });
 
-    expect(enforceRateLimit).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.anything(),
-      expect.objectContaining({
-        bucket: 'admin-login-2fa',
-        // IP + hash do e-mail: trocar de conta não esvazia o balde, e um admin
-        // não tranca o outro.
-        identifier: expect.stringContaining('|'),
-      }),
+    const opcoes = enforceRateLimit.mock.calls[0][2];
+    expect(opcoes.bucket).toBe('admin-login-2fa');
+    // M13: só o hash do e-mail, sem o IP. Com IP + conta, quem tinha a senha
+    // ganhava 5 chutes de PIN/TOTP por IP — com proxies, ilimitado.
+    expect(opcoes.identifier).toMatch(/^conta:[0-9a-f]+$/);
+    expect(opcoes.identifier).not.toContain(IP);
+    expect(opcoes.identifier).not.toContain(EMAIL);
+    // A fase do 2º fator não passa pelo atraso por conta da senha.
+    expect(enforceAccountThrottle).not.toHaveBeenCalled();
+  });
+
+  it('o balde do 2º fator é o mesmo vindo de outro IP', async () => {
+    adminConfig = { requireSecondFactor: true, fallbackPin: hashPin(PIN) };
+    const daqui = await obterDesafio();
+    enforceRateLimit.mockClear();
+    await login({ challengeToken: daqui, factorCode: '000000' });
+    const primeiro = enforceRateLimit.mock.calls[0][2].identifier;
+
+    const deLa = await login({}, { 'x-real-ip': '198.51.100.99' });
+    enforceRateLimit.mockClear();
+    await login(
+      { challengeToken: deLa.body.challengeToken, factorCode: '000000' },
+      { 'x-real-ip': '198.51.100.99' },
     );
+
+    expect(enforceRateLimit.mock.calls[0][2].identifier).toBe(primeiro);
   });
 
   it('desafio FORJADO cai no balde da senha — não há como fugir do limite', async () => {
@@ -309,6 +378,46 @@ describe('escolha do balde de rate limit', () => {
     await login();
 
     expect(signInWithPassword).not.toHaveBeenCalled();
+  });
+});
+
+// M13: o balde da senha é por IP + conta e se renova trocando de IP. O teto
+// só por conta conta FALHAS e responde com atraso, não com bloqueio.
+describe('teto por conta (falhas de senha)', () => {
+  it('na fase da senha, passa pelo atraso por conta com o hash do e-mail', async () => {
+    await login();
+
+    expect(enforceAccountThrottle).toHaveBeenCalledTimes(1);
+    const [, , preset, conta] = enforceAccountThrottle.mock.calls[0];
+    expect(preset.bucket).toBe('admin-login-account-fail');
+    expect(conta).toMatch(/^[0-9a-f]{16}$/);
+    expect(conta).not.toContain('@');
+  });
+
+  it('conta em atraso interrompe antes de tocar o Supabase Auth', async () => {
+    enforceAccountThrottle.mockResolvedValueOnce({ blocked: true });
+
+    await login();
+
+    expect(signInWithPassword).not.toHaveBeenCalled();
+  });
+
+  it('só a senha errada conta como falha; o login certo não gasta nada', async () => {
+    await login();
+    expect(recordAccountFailure).not.toHaveBeenCalled();
+
+    signInWithPassword.mockResolvedValueOnce({ data: null, error: { message: 'invalid' } });
+    await login();
+    expect(recordAccountFailure).toHaveBeenCalledTimes(1);
+    expect(recordAccountFailure.mock.calls[0][0].bucket).toBe('admin-login-account-fail');
+  });
+
+  it('a mesma conta tem a mesma chave vinda de qualquer IP', async () => {
+    await login({}, { 'x-real-ip': '198.51.100.1' });
+    await login({}, { 'x-real-ip': '192.0.2.200' });
+
+    const [a, b] = enforceAccountThrottle.mock.calls.map((call) => call[3]);
+    expect(a).toBe(b);
   });
 });
 

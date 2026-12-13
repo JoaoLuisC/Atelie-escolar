@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { SEO } from '../components/SEO';
 import { Shell } from '../components/Shell';
@@ -15,11 +15,56 @@ import { errorMessageOf } from '../utils/api';
 import { formatPrice } from '../utils/currency';
 import { formatDate } from '../utils/date';
 import { trackPurchaseOnce } from '../utils/analytics';
+import { forgetLastOrderIf, forgetLastOrderOfOthers, readLastOrder } from '../utils/last-order';
+import { CartContext } from '../providers/CartProvider';
 import { ROUTES } from '../constants/routes';
+import { ERROR_CODES } from '../constants/error-codes';
 
 // Mesma forma mínima do checkout. Sem isto, um `?email=abc` ia ao servidor e
 // voltava "email é obrigatório" — falso, e em minúsculas (LOJA-43).
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const PENDING_POLL_INTERVAL_MS = 10000;
+
+/** A resposta é do pedido aberto? (B16: resposta atrasada de outro pedido.) */
+function isSameOrder(responseOrder, orderId) {
+  const code = responseOrder?.orderId;
+  return !code || String(code) === String(orderId);
+}
+
+/**
+ * Pedido aprovado na tela: o que vale para os dois caminhos (carga e polling).
+ *  • esquece o pedido lembrado no navegador (M37);
+ *  • tira do carrinho o que já foi comprado (M33) — a aprovação pode chegar
+ *    fora do checkout (Pix/boleto pagos depois, aba fechada), e o carrinho
+ *    ficava com os mesmos itens para serem pagos de novo;
+ *  • manda o `purchase` só quando é a volta da compra (M39) — F5, link do
+ *    e-mail ou pedido antigo do histórico não são compra nova.
+ */
+function settleApprovedOrder(approvedOrder, { orderId, track, removePurchasedItems, pushToast }) {
+  forgetLastOrderIf(orderId);
+
+  if (track) {
+    trackPurchaseOnce(approvedOrder?.orderId || orderId, {
+      currency: 'BRL',
+      value: Number(approvedOrder?.totalAmount || 0),
+      items: (approvedOrder?.items || []).map((item) => ({
+        item_id: String(item.id),
+        item_name: item.title,
+        price: Number(item.price || 0),
+        quantity: Number(item.quantity || 1),
+      })),
+    });
+  }
+
+  const productIds = [
+    ...(approvedOrder?.items || []).map((item) => item.id),
+    ...(approvedOrder?.downloadTokens || []).map((item) => item.productId),
+  ].filter((id) => id !== undefined && id !== null && id !== '');
+  const removed = removePurchasedItems?.(productIds) || 0;
+  if (removed > 0) {
+    pushToast('Tiramos do carrinho o que você já comprou.', 'info');
+  }
+}
 
 function usePendingOrderPolling({
   orderId,
@@ -29,6 +74,7 @@ function usePendingOrderPolling({
   setStatus,
   setPollingStatus,
   pushToast,
+  removePurchasedItems,
 }) {
   useEffect(() => {
     if (!orderId || !orderEmail || paymentStatus !== 'pending') {
@@ -36,16 +82,23 @@ function usePendingOrderPolling({
       return undefined;
     }
 
+    // Uma consulta por vez, e a que estiver em voo é cancelada ao trocar de
+    // pedido ou sair da tela (B16): antes, a resposta "approved" do pedido A
+    // podia chegar depois de abrir o B e a tela mostrava o B com os arquivos do A.
+    const controller = new AbortController();
+    const { signal } = controller;
+    let timer = null;
     let attempts = 0;
     const maxAttempts = 12;
 
     setPollingStatus('Estamos verificando o pagamento sem você precisar fazer nada.');
 
-    const interval = setInterval(async () => {
+    async function poll() {
+      timer = null;
+      if (signal.aborted) return;
       attempts += 1;
 
       if (attempts > maxAttempts) {
-        clearInterval(interval);
         setPollingStatus(
           'Pausamos a verificação automática. Clique em Atualizar quando quiser tentar de novo.',
         );
@@ -53,53 +106,64 @@ function usePendingOrderPolling({
       }
 
       try {
-        // Regra C2: a chamada mora em `src/services/downloads.js`. Este
-        // polling não recebe AbortSignal de fora — o intervalo é limpo pelo
-        // próprio efeito.
-        const { response, data } = await fetchOrderStatus({ orderId, email: orderEmail });
+        // Regra C2: a chamada mora em `src/services/downloads.js`.
+        const { response, data } = await fetchOrderStatus({ orderId, email: orderEmail, signal });
+        if (signal.aborted) return;
 
-        if (!response.ok || !data.success) {
-          return;
-        }
+        if (response.ok && data.success && isSameOrder(data.order, orderId)) {
+          const nextStatus = data?.order?.paymentStatus;
 
-        const nextStatus = data?.order?.paymentStatus;
+          if (nextStatus === 'approved') {
+            setPollingStatus('Pagamento aprovado. Liberando seus arquivos…');
+            setOrder(data.order);
+            setStatus('Tudo certo. Seus arquivos estão liberados abaixo.');
+            pushToast('Pagamento aprovado. Downloads liberados.', 'success');
+            // Aprovação vista ao vivo nesta tela: é a compra acontecendo.
+            settleApprovedOrder(data.order, {
+              orderId,
+              track: true,
+              removePurchasedItems,
+              pushToast,
+            });
+            return;
+          }
 
-        if (nextStatus === 'approved') {
-          clearInterval(interval);
-          setPollingStatus('Pagamento aprovado. Liberando seus arquivos…');
-          setOrder(data.order);
-          setStatus('Tudo certo. Seus arquivos estão liberados abaixo.');
-          pushToast('Pagamento aprovado. Downloads liberados.', 'success');
-          trackPurchaseOnce(data.order?.orderId || orderId, {
-            currency: 'BRL',
-            value: Number(data.order?.totalAmount || 0),
-            items: (data.order?.items || []).map((item) => ({
-              item_id: String(item.id),
-              item_name: item.title,
-              price: Number(item.price || 0),
-              quantity: Number(item.quantity || 1),
-            })),
-          });
-          return;
-        }
-
-        if (nextStatus === 'rejected' || nextStatus === 'cancelled') {
-          clearInterval(interval);
-          setPollingStatus('Recebemos o status final do pagamento.');
-          setOrder(data.order);
-          setStatus(
-            'Não conseguimos confirmar este pagamento. Tente novamente em alguns minutos ou nos chame pelo e-mail.',
-          );
+          if (nextStatus === 'rejected' || nextStatus === 'cancelled') {
+            forgetLastOrderIf(orderId);
+            setPollingStatus('Recebemos o status final do pagamento.');
+            setOrder(data.order);
+            setStatus(
+              'Não conseguimos confirmar este pagamento. Tente novamente em alguns minutos ou nos chame pelo e-mail.',
+            );
+            return;
+          }
         }
       } catch (pollError) {
+        if (signal.aborted) return;
         if (import.meta.env.DEV) {
           console.warn('[downloads] reconsulta falhou:', pollError.message);
         }
       }
-    }, 10000);
 
-    return () => clearInterval(interval);
-  }, [orderId, orderEmail, paymentStatus, pushToast, setOrder, setPollingStatus, setStatus]);
+      timer = setTimeout(poll, PENDING_POLL_INTERVAL_MS);
+    }
+
+    timer = setTimeout(poll, PENDING_POLL_INTERVAL_MS);
+
+    return () => {
+      controller.abort();
+      if (timer) clearTimeout(timer);
+    };
+  }, [
+    orderId,
+    orderEmail,
+    paymentStatus,
+    pushToast,
+    removePurchasedItems,
+    setOrder,
+    setPollingStatus,
+    setStatus,
+  ]);
 }
 
 // Situação do pedido em português, como a cliente lê no histórico.
@@ -149,9 +213,26 @@ export function DownloadsPage() {
     new URLSearchParams(location.search).has('order') ? 'history' : 'products',
   );
   const refunds = useRefundRequests(Boolean(customerSession?.email));
+  // Sem CartProvider (testes de tela isolada), a limpeza do carrinho só não acontece.
+  const removePurchasedItems = useContext(CartContext)?.removePurchasedItems;
+  // Requisição de carga do pedido em voo: o "Atualizar" e a troca de pedido
+  // cancelam a anterior (B16).
+  const loadControllerRef = useRef(null);
 
   const params = new URLSearchParams(location.search);
-  const orderId = params.get('order') || localStorage.getItem('lastOrderId') || '';
+  const customerUid = String(customerSession?.uid || '');
+  // Pedido lembrado pelo checkout, só se for DESTA conta (M37). Fixo por
+  // conta: esquecê-lo ao ver o pedido aprovado não pode fechar a tela aberta.
+  const rememberedOrderId = useMemo(() => readLastOrder(customerUid), [customerUid]);
+  const orderId = params.get('order') || rememberedOrderId || '';
+  // Volta da compra (M39): o checkout navega com `success=1`; a aba do Mercado
+  // Pago volta pela `back_url` com os parâmetros dele. Só nesses casos o
+  // pedido aprovado conta como compra para o analytics.
+  const isPurchaseReturn =
+    params.get('success') === '1' ||
+    params.has('payment_id') ||
+    params.has('collection_id') ||
+    params.has('collection_status');
   // O e-mail é o segundo fator que autoriza a consulta do pedido, mas nunca
   // pode morar na URL: parâmetros aparecem no histórico, nos logs de acesso e
   // são lidos por scripts de analytics. O checkout exige conta, então vem da
@@ -206,31 +287,33 @@ export function DownloadsPage() {
         if (signal?.aborted) return;
 
         if (!response.ok || !data.success) {
+          // Pedido que não existe (ou não é deste e-mail): não fica lembrado
+          // para ser consultado de novo a cada visita (M37).
+          if (response.status === 404 || data?.error?.code === ERROR_CODES.ORDER_NOT_FOUND) {
+            forgetLastOrderIf(orderId);
+          }
           throw new Error(errorMessageOf(data) || 'Não foi possível verificar o pedido agora.');
         }
+        // Resposta de outro pedido não vira "este pedido" (B16).
+        if (!isSameOrder(data.order, orderId)) return;
 
         setOrder(data.order || null);
         setOrderError('');
 
         if (data.order?.paymentStatus === 'approved') {
-          localStorage.removeItem('lastOrderId');
-          localStorage.removeItem('lastOrderEmail');
           setStatus('Tudo certo. Seus arquivos estão liberados abaixo.');
-          trackPurchaseOnce(data.order?.orderId || orderId, {
-            currency: 'BRL',
-            value: Number(data.order?.totalAmount || 0),
-            items: (data.order?.items || []).map((item) => ({
-              item_id: String(item.id),
-              item_name: item.title,
-              price: Number(item.price || 0),
-              quantity: Number(item.quantity || 1),
-            })),
+          settleApprovedOrder(data.order, {
+            orderId,
+            track: isPurchaseReturn,
+            removePurchasedItems,
+            pushToast,
           });
         } else if (data.order?.paymentStatus === 'pending') {
           setStatus(
             'Estamos confirmando seu pagamento. Vamos liberar os arquivos assim que aprovar — sem necessidade de recarregar.',
           );
         } else {
+          if (data.order?.paymentStatus) forgetLastOrderIf(orderId);
           setStatus(
             'Não conseguimos confirmar este pagamento. Tente novamente em alguns minutos ou nos chame pelo e-mail.',
           );
@@ -246,14 +329,39 @@ export function DownloadsPage() {
         if (!signal?.aborted) setLoading(false);
       }
     },
-    [orderId, orderEmail, orderEmailIsValid, isLoggedIn, pushToast],
+    [
+      orderId,
+      orderEmail,
+      orderEmailIsValid,
+      isLoggedIn,
+      isPurchaseReturn,
+      pushToast,
+      removePurchasedItems,
+    ],
   );
 
-  useEffect(() => {
+  // Uma carga do pedido por vez (B16): a nova — troca de pedido ou o botão
+  // "Atualizar" — cancela a que estiver em voo, e a resposta antiga não
+  // sobrescreve o pedido aberto.
+  function startLoadOrder() {
+    loadControllerRef.current?.abort();
     const controller = new AbortController();
+    loadControllerRef.current = controller;
+    return controller;
+  }
+
+  useEffect(() => {
+    loadControllerRef.current?.abort();
+    const controller = new AbortController();
+    loadControllerRef.current = controller;
     loadOrder(controller.signal);
-    return () => controller.abort();
+    return () => loadControllerRef.current?.abort();
   }, [loadOrder]);
+
+  // Troca de conta no mesmo navegador: o pedido lembrado da outra pessoa sai (M37).
+  useEffect(() => {
+    forgetLastOrderOfOthers(customerUid);
+  }, [customerUid]);
 
   usePendingOrderPolling({
     orderId,
@@ -263,6 +371,7 @@ export function DownloadsPage() {
     setStatus,
     setPollingStatus,
     pushToast,
+    removePurchasedItems,
   });
 
   // Histórico de pedidos: SÓ os do cliente logado. O backend deriva o e-mail da
@@ -446,7 +555,7 @@ export function DownloadsPage() {
               {orderId ? (
                 <button
                   type="button"
-                  onClick={() => loadOrder()}
+                  onClick={() => loadOrder(startLoadOrder().signal)}
                   disabled={loading}
                   className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-1.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-60"
                 >

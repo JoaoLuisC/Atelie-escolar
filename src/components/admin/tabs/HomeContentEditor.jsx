@@ -173,7 +173,7 @@ const AI_LABELS = {
   descricao: 'Descrição',
 };
 
-export function HomeContentEditor() {
+export function HomeContentEditor({ onDirtyChange }) {
   const { pushToast } = useToast();
   const [content, setContent] = useState(null);
   const [loadError, setLoadError] = useState('');
@@ -202,6 +202,27 @@ export function HomeContentEditor() {
     };
   }, []);
 
+  // Alteração não salva (M40). Calculada antes dos returns: os efeitos abaixo
+  // avisam o AdminPage (que pergunta antes de trocar de aba) e o navegador
+  // (fechar ou recarregar a aba pede confirmação).
+  const dirty = content !== null && JSON.stringify(content) !== savedSnapshot;
+
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
+
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
+
+  useEffect(() => {
+    if (!dirty) return undefined;
+    const warn = (event) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    globalThis.addEventListener?.('beforeunload', warn);
+    return () => globalThis.removeEventListener?.('beforeunload', warn);
+  }, [dirty]);
+
   // Os hooks de IA rodam antes de qualquer return: com o conteúdo ainda
   // carregando, trabalham sobre o padrão (nada é mostrado até carregar).
   const draft = content || EMPTY_DRAFT;
@@ -228,6 +249,28 @@ export function HomeContentEditor() {
 
   function updateMany(section, fields) {
     setContent((prev) => ({ ...prev, [section]: { ...prev[section], ...fields } }));
+  }
+
+  // Upload termina DEPOIS de outras edições: quem grava a URL precisa partir
+  // do estado mais novo, não do `banner`/`floatingImages` da renderização em
+  // que o upload começou. Antes, subir "Tablet" e "Celular" seguidos apagava
+  // um deles e a descrição digitada no meio (M40).
+  function updateNested(section, field, key, value) {
+    setContent((prev) => ({
+      ...prev,
+      [section]: {
+        ...prev[section],
+        [field]: { ...prev[section]?.[field], [key]: value },
+      },
+    }));
+  }
+
+  /** Enfeites do banner: `change` recebe a lista ATUAL. */
+  function updateFloatingImages(change) {
+    setContent((prev) => ({
+      ...prev,
+      hero: { ...prev.hero, floatingImages: change(prev.hero.floatingImages || []) },
+    }));
   }
 
   function updateListItem(section, field, index, key, value, slots) {
@@ -447,7 +490,6 @@ export function HomeContentEditor() {
   }
 
   const blockLabel = (id) => HOME_BLOCKS.find((block) => block.id === id)?.label || id;
-  const dirty = JSON.stringify(content) !== savedSnapshot;
   const sectionProps = (id) => ({ id, open: openSections.has(id), onToggle: setSectionOpen });
 
   const saveBar = (
@@ -802,13 +844,15 @@ export function HomeContentEditor() {
                         value={url}
                         onNotify={pushToast}
                         onChange={(next) =>
-                          update(
-                            'hero',
-                            'floatingImages',
-                            next
-                              ? floatingImages.map((item, i) => (i === index ? next : item))
-                              : floatingImages.filter((_, i) => i !== index),
-                          )
+                          // Pela URL, não pelo índice: a lista pode ter mudado
+                          // enquanto a imagem subia.
+                          updateFloatingImages((list) => {
+                            const at = list.indexOf(url);
+                            if (at < 0) return next ? [...list, next] : list;
+                            return next
+                              ? list.map((item, i) => (i === at ? next : item))
+                              : list.filter((_, i) => i !== at);
+                          })
                         }
                       />
                     ))}
@@ -821,7 +865,10 @@ export function HomeContentEditor() {
                       value=""
                       onNotify={pushToast}
                       onChange={(next) =>
-                        next && update('hero', 'floatingImages', [...floatingImages, next])
+                        next &&
+                        updateFloatingImages((list) =>
+                          list.length < HERO_MAX_FLOATING_IMAGES ? [...list, next] : list,
+                        )
                       }
                     />
                   ) : null}
@@ -887,7 +934,7 @@ export function HomeContentEditor() {
                   slot={slot}
                   value={banner[key]}
                   onNotify={pushToast}
-                  onChange={(url) => update('hero', 'banner', { ...banner, [key]: url })}
+                  onChange={(url) => updateNested('hero', 'banner', key, url)}
                 />
               ))}
             </div>
@@ -896,7 +943,7 @@ export function HomeContentEditor() {
                 <Field
                   label="Descrição da foto (acessibilidade)"
                   value={banner.alt}
-                  onChange={(v) => update('hero', 'banner', { ...banner, alt: v })}
+                  onChange={(v) => updateNested('hero', 'banner', 'alt', v)}
                   maxLength={160}
                 />
                 <label className="flex items-center gap-2 self-end text-sm font-medium text-slate-700">
@@ -904,7 +951,7 @@ export function HomeContentEditor() {
                     type="checkbox"
                     checked={banner.textOverlay !== false}
                     onChange={(event) =>
-                      update('hero', 'banner', { ...banner, textOverlay: event.target.checked })
+                      updateNested('hero', 'banner', 'textOverlay', event.target.checked)
                     }
                   />
                   Mostrar o título e o botão por cima da foto
@@ -1324,3 +1371,8 @@ export function HomeContentEditor() {
     </div>
   );
 }
+
+HomeContentEditor.propTypes = {
+  /** Avisado a cada mudança de "há alteração não salva" (o AdminPage pergunta antes de trocar de aba). */
+  onDirtyChange: PropTypes.func,
+};

@@ -190,6 +190,88 @@ describe('home-sections · faixas', () => {
   });
 });
 
+describe('home-sections · vitrine salva vazia (B8)', () => {
+  it('lista salva sem faixas = home sem faixas; o padrão não volta', async () => {
+    store.state.settings.push({
+      setting_key: 'homeSections',
+      setting_value: { sections: [] },
+    });
+    const handler = loadHandler('../home-sections.js');
+    const res = createMockRes();
+
+    await handler({ method: 'GET', query: {}, headers: {} }, res);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.sections).toEqual([]);
+  });
+
+  it('vitrine nunca salva continua com o padrão', async () => {
+    const handler = loadHandler('../home-sections.js');
+    const res = createMockRes();
+
+    await handler({ method: 'GET', query: {}, headers: {} }, res);
+
+    expect(res.body.sections.map((section) => section.title)).toContain('Mais vendidos');
+  });
+});
+
+describe('product-details · categoria desativada (B29)', () => {
+  it('não aparece na pílula; o categoryId continua para o cupom por categoria', async () => {
+    store.state.categories.find((category) => category.id === CAT_JUNINA).active = false;
+    const handler = loadHandler('../product-details.js');
+    const res = createMockRes();
+
+    await handler({ method: 'GET', query: { slug: 'banner-quadrilha' }, headers: {} }, res);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.product).toMatchObject({
+      category: null,
+      categorySlug: null,
+      categoryId: CAT_JUNINA,
+    });
+  });
+});
+
+describe('catálogo · "mais vendidos" sem expor a quantidade (B36)', () => {
+  beforeEach(() => {
+    installModuleMock('../../lib/sales-counts', {
+      loadSoldCountByProduct: vi.fn(
+        async () =>
+          new Map([
+            [PROD_FANTASMA, 7],
+            [PROD_QUADRILHA, 2],
+          ]),
+      ),
+    });
+  });
+
+  it('/api/products manda a posição (`salesRank`), nunca o `soldCount`', async () => {
+    const handler = loadHandler('../products.js');
+    const res = createMockRes();
+
+    await handler({ method: 'GET', query: {}, headers: {} }, res);
+
+    const porSlug = Object.fromEntries(res.body.products.map((p) => [p.slug, p]));
+    expect(porSlug['kit-festa'].salesRank).toBe(1);
+    expect(porSlug['banner-quadrilha'].salesRank).toBe(2);
+    expect(JSON.stringify(res.body)).not.toMatch(/soldCount/);
+  });
+
+  it('/api/home-sections ordena "Mais vendidos" no servidor e não manda o número', async () => {
+    const handler = loadHandler('../home-sections.js');
+    const res = createMockRes();
+
+    await handler({ method: 'GET', query: {}, headers: {} }, res);
+
+    const maisVendidos = res.body.sections.find((section) => section.type === 'best_sellers');
+    expect(maisVendidos.products.map((product) => product.slug)).toEqual([
+      'kit-festa',
+      'banner-quadrilha',
+    ]);
+    expect(JSON.stringify(res.body)).not.toMatch(/soldCount/);
+  });
+});
+
 describe('sitemap.xml', () => {
   it('sem categoria-fantasma, sem /login, e na origem do pedido quando falta APP_URL (LOJA-02/25)', async () => {
     vi.stubEnv('APP_URL', '');

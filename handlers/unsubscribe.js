@@ -4,6 +4,7 @@ const {
 } = require('../lib/supabase');
 const { sendEmail, getAppUrl } = require('../lib/email-sender');
 const { unsubscribeSuccess } = require('../lib/email-templates');
+const { suppressEmail } = require('../lib/email-suppression');
 const { enforceRateLimit, RATE_LIMITS } = require('../lib/rate-limit');
 const { ERROR_CODES, fail, guardMethod, ok } = require('../lib/http');
 const { createLogger } = require('../lib/logger');
@@ -149,6 +150,13 @@ async function unsubscribeByToken(token, res) {
       message: TOKEN_DONE_MESSAGE,
     });
   }
+
+  // Lista de supressão permanente (achado G5): a linha de `email_subscribers`
+  // é purgada 90 dias depois do descadastro, e sem o hash a pessoa voltaria a
+  // receber marketing. O trigger do banco grava o mesmo hash; isto é a
+  // segunda garantia. Também roda para quem já estava descadastrado, o que
+  // cobre registros anteriores à lista.
+  await suppressEmail(subscriber.email, 'unsubscribed');
 
   if (!subscriber.unsubscribed_at) {
     await updateTable(

@@ -222,9 +222,12 @@ describe('webhook — idempotência de reentrega e frescor da assinatura', () =>
       expect(recordEvent).not.toHaveBeenCalled();
 
       // A transição continua sendo TENTADA (é ela que decide quem venceu),
-      // mas condicionada em neq.approved — e portanto não afeta 0 linhas.
+      // mas condicionada a um estado em aberto — e portanto afeta 0 linhas.
       const [, filtros] = store.spies.updateTable.mock.calls[0];
-      expect(filtros).toMatchObject({ id: `eq.${ORDER_ID}`, payment_status: 'neq.approved' });
+      expect(filtros).toMatchObject({
+        id: `eq.${ORDER_ID}`,
+        payment_status: 'in.(pending,rejected,cancelled)',
+      });
 
       // Reentrega não pode nem custar a leitura de order_items: com tokens já
       // emitidos não há o que criar, e o replay forçaria a consulta de graça.
@@ -308,14 +311,65 @@ describe('webhook — idempotência de reentrega e frescor da assinatura', () =>
 
       await handler(webhookRequest(), res);
 
-      // Sem o neq.approved neste ramo, o pedido pago virava 'failed' — com os
-      // download_tokens ainda válidos e o pedido invisível para cliente e painel.
+      // Sem o filtro de estado aberto neste ramo, o pedido pago virava
+      // 'failed' — com os download_tokens ainda válidos e o pedido invisível
+      // para cliente e painel.
       const [order] = store.rows('orders');
       expect(order.payment_status).toBe('approved');
       expect(order.status).toBe('completed');
       expect(recordEvent).not.toHaveBeenCalled();
       expect(res.statusCode).toBe(200);
-      expect(res.body.message).toMatch(/already approved/i);
+      expect(res.body.message).toMatch(/already settled/i);
+    });
+
+    it('notificação atrasada de cancelamento não rebaixa um pedido estornado (M3)', async () => {
+      const { handler, store } = arrange({
+        payment: approvedPayment({ id: 'MP-2', status: 'cancelled' }),
+        order: baseOrder({
+          payment_status: 'refunded',
+          status: 'refunded',
+          payment_id: 'MP-1',
+          completed_at: '2026-08-12T11:00:00.000Z',
+        }),
+      });
+      const res = createMockRes();
+
+      await handler(webhookRequest('MP-2'), res);
+
+      // `neq.approved` deixava passar: o pedido devolvido virava "falhou" e a
+      // devolução sumia do histórico da cliente e do painel.
+      const [order] = store.rows('orders');
+      expect(order.payment_status).toBe('refunded');
+      expect(order.status).toBe('refunded');
+      expect(res.statusCode).toBe(200);
+    });
+
+    it('pagamento duplicado aprovado depois do estorno não reaprova o pedido (M3)', async () => {
+      const { handler, store, recordEvent, security } = arrange({
+        payment: approvedPayment({ id: 'MP-2' }),
+        order: baseOrder({
+          payment_status: 'refunded',
+          status: 'refunded',
+          payment_id: 'MP-1',
+          completed_at: '2026-08-12T11:00:00.000Z',
+        }),
+      });
+      const res = createMockRes();
+
+      await handler(webhookRequest('MP-2'), res);
+
+      const [order] = store.rows('orders');
+      expect(order.payment_status).toBe('refunded');
+      expect(order.payment_id).toBe('MP-1');
+      expect(store.rows('download_tokens')).toHaveLength(0);
+      expect(recordEvent).not.toHaveBeenCalled();
+      // O segundo pagamento é dinheiro recebido sem pedido: vira alerta (M2).
+      const duplicado = security.recordSecurityEvent.mock.calls
+        .map(([event]) => event)
+        .find((event) => event.eventName === 'duplicate_payment_approved');
+      expect(duplicado).toMatchObject({ severity: 'error' });
+      expect(duplicado.properties.payment_ids).toEqual(['MP-1', 'MP-2']);
+      expect(res.statusCode).toBe(200);
     });
   });
 

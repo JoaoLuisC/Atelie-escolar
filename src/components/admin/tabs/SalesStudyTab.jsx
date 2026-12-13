@@ -155,6 +155,25 @@ export function SalesStudyTab() {
     };
   }, []);
 
+  /** true quando a releitura achou uma análise mais nova que a da tela. */
+  async function reloadAfterTimeout() {
+    try {
+      const data = await fetchSalesStudy();
+      const fresh = data.study || null;
+      if (!fresh || fresh.generatedAt === state.study?.generatedAt) return false;
+      setState({
+        loading: false,
+        study: fresh,
+        aiConfigured: Boolean(data.aiConfigured),
+        error: '',
+      });
+      pushToast('A análise demorou, mas foi gerada.', 'success');
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   async function handleGenerate() {
     try {
       setGenerating(true);
@@ -167,6 +186,10 @@ export function SalesStudyTab() {
       });
       pushToast('Análise gerada.', 'success');
     } catch (error) {
+      // Estouro de tempo (M31): o servidor pode ter gravado a análise depois
+      // que a tela desistiu. Relê a última salva em vez de convidar a gastar
+      // a cota da IA de novo.
+      if (error?.uncertain && (await reloadAfterTimeout())) return;
       pushToast(friendlyAdminError(error, 'Erro ao gerar a análise.'), 'error');
     } finally {
       setGenerating(false);

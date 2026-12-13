@@ -49,6 +49,25 @@ export function PurchasedProductsList({ orders, loading, statusText, onRefresh }
     }
   }
 
+  // O token é de uso único (M36): depois do clique, o link sai da tela e volta
+  // o "Baixar", que pede um token novo. Antes, um segundo toque (download
+  // interrompido no celular) abria uma aba com o JSON de "link já usado".
+  // `setTimeout` para tirar o link só depois de o navegador seguir o clique.
+  function forgetPrepared(key) {
+    setTimeout(() => {
+      setPrepared((previous) => {
+        const next = { ...previous };
+        delete next[key];
+        return next;
+      });
+    }, 0);
+  }
+
+  function refresh() {
+    setPrepared({});
+    onRefresh();
+  }
+
   return (
     <article className="mb-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -60,7 +79,7 @@ export function PurchasedProductsList({ orders, loading, statusText, onRefresh }
         </h2>
         <button
           type="button"
-          onClick={onRefresh}
+          onClick={refresh}
           disabled={loading}
           className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-1.5 text-sm font-semibold text-slate-700 shadow-sm transition hover:bg-slate-100 disabled:opacity-60"
         >
@@ -97,6 +116,7 @@ export function PurchasedProductsList({ orders, loading, statusText, onRefresh }
                       href={buildDownloadUrl(prepared[key])}
                       target="_blank"
                       rel="noopener noreferrer"
+                      onClick={() => forgetPrepared(key)}
                       className="inline-flex min-h-[48px] shrink-0 items-center justify-center gap-2 rounded-lg bg-emerald-600 px-5 py-2 text-base font-semibold text-white shadow-sm transition hover:bg-emerald-700 sm:min-h-[40px] sm:text-sm"
                     >
                       <i className="bi bi-download" aria-hidden="true" /> Baixar arquivo
