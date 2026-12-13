@@ -1,4 +1,5 @@
 import { apiError, apiRequest } from '../utils/api';
+import { uploadProductAsset } from './admin-panel';
 
 export async function fetchTeacherDashboard() {
   const { response, data } = await apiRequest('/teacher/dashboard', {
@@ -22,6 +23,17 @@ export async function createTeacherProduct(payload) {
     throw apiError(data, 'Não foi possível criar o produto.');
   }
   return data;
+}
+
+/**
+ * Envia o arquivo do material (PDF, ZIP…) para o Storage. O servidor grava na
+ * pasta da professora (`product_files/<id dela>/…`, handlers/admin/upload-url.js),
+ * a única que o cadastro do material aceita. Devolve a referência a mandar em
+ * `downloadUrl`.
+ */
+export async function uploadTeacherMaterialFile(file, onProgress) {
+  const { url } = await uploadProductAsset({ kind: 'download', file, onProgress });
+  return url;
 }
 
 export async function setTeacherProductActive(id, active) {

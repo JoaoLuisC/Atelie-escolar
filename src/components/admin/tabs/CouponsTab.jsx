@@ -118,9 +118,15 @@ export function CouponsTab() {
       return;
     }
     try {
-      await deleteAdminCoupon(coupon.id);
+      const result = await deleteAdminCoupon(coupon.id);
       await reload();
-      pushToast('Cupom removido.', 'success');
+      // Cupom já usado em pedido não é apagado, só desativado (B13).
+      pushToast(
+        result?.deactivated
+          ? 'Este cupom já foi usado em pedidos, então foi desativado em vez de excluído.'
+          : 'Cupom removido.',
+        'success',
+      );
     } catch (err) {
       pushToast(friendlyAdminError(err, 'Erro ao remover cupom.'), 'error');
     }

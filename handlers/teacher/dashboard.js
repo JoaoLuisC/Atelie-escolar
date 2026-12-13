@@ -1,6 +1,8 @@
 const { ensureRoleSession, getStaffSession } = require('../../lib/admin-session');
 const {
+  MAX_PAGED_ROWS,
   getSupabaseConfig,
+  listTableRowsInChunks,
   serviceRoleHelpers: { listTableRows },
 } = require('../../lib/supabase');
 const {
@@ -41,10 +43,11 @@ module.exports = async function teacherDashboardHandler(req, res) {
 
     const [productRows, categoryRows] = await Promise.all([
       listTableRows('products', {
-        select: 'id,name,description,price,category_id,active,created_at',
+        select: 'id,name,description,price,category_id,active,approved_at,created_at',
         filters: [{ column: 'seller_id', value: sellerId }],
         orderBy: 'created_at',
         ascending: false,
+        limit: MAX_PAGED_ROWS,
       }),
       listTableRows('categories', {
         select: 'id,name',
@@ -53,20 +56,21 @@ module.exports = async function teacherDashboardHandler(req, res) {
       }),
     ]);
 
+    // Este painel não tem janela de tempo: os ids crescem com cada venda. Em
+    // lotes pequenos e paginados, a URL não estoura (M27) e nenhum lote para
+    // nas 1000 linhas do PostgREST (G8).
     const productIds = productRows.map((product) => String(product.id));
     const itemRows = productIds.length
-      ? await listTableRows('order_items', {
-          select: 'order_id,product_id,total_price,quantity',
-          filters: [
-            { column: 'product_id', operator: 'in', value: '(' + productIds.join(',') + ')' },
-          ],
+      ? await listTableRowsInChunks(listTableRows, 'order_items', 'product_id', productIds, {
+          select: 'order_id,product_id,total_price,charged_total,quantity',
+          limit: MAX_PAGED_ROWS,
         })
       : [];
     const orderIds = [...new Set(itemRows.map((item) => String(item.order_id)))];
     const orders = orderIds.length
-      ? await listTableRows('orders', {
+      ? await listTableRowsInChunks(listTableRows, 'orders', 'id', orderIds, {
           select: 'id,payment_status',
-          filters: [{ column: 'id', operator: 'in', value: '(' + orderIds.join(',') + ')' }],
+          limit: MAX_PAGED_ROWS,
         })
       : [];
     const approvedOrderIds = new Set(
@@ -80,7 +84,9 @@ module.exports = async function teacherDashboardHandler(req, res) {
       const productId = String(item.product_id);
       const current = salesByProduct.get(productId) || { sales: 0, revenue: 0 };
       current.sales += Number(item.quantity || 0);
-      current.revenue += Number(item.total_price || 0);
+      // Receita = o que foi COBRADO, com o desconto do cupom rateado (B7).
+      // Pedido anterior à coluna `charged_total` cai no preço de tabela.
+      current.revenue += Number(item.charged_total ?? item.total_price ?? 0);
       salesByProduct.set(productId, current);
     }
 
@@ -97,6 +103,8 @@ module.exports = async function teacherDashboardHandler(req, res) {
         categoryId: product.category_id ? String(product.category_id) : null,
         category: product.category_id ? categoryById.get(String(product.category_id)) || '' : '',
         active: product.active !== false,
+        // Material novo espera o admin publicar (handlers/teacher/products.js).
+        approved: Boolean(product.approved_at),
         createdAt: product.created_at,
         sales: stats.sales,
         revenue: Math.round(stats.revenue * 100) / 100,

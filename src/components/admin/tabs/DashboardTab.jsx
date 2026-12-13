@@ -565,8 +565,22 @@ export function DashboardTab({
     };
   }, []);
 
+  // Produto sem dona some do painel da loja, junto com os pedidos e as
+  // devoluções dele (M26). O servidor conta; aqui só se avisa.
+  const unownedProducts = Number(safeSummary.unownedProducts || 0);
+
   return (
     <div className="flex flex-col gap-5">
+      {unownedProducts > 0 ? (
+        <div
+          role="status"
+          className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800"
+        >
+          {unownedProducts === 1
+            ? '1 produto está sem dona e não aparece no painel da loja, nem os pedidos e devoluções dele. A administração da plataforma pode atribuí-lo em "Professores e clientes".'
+            : `${unownedProducts} produtos estão sem dona e não aparecem no painel da loja, nem os pedidos e devoluções deles. A administração da plataforma pode atribuí-los em "Professores e clientes".`}
+        </div>
+      ) : null}
       {/* Hero KPIs */}
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <HeroCard

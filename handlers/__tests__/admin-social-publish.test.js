@@ -20,7 +20,11 @@ const ENV = {
   TIKTOK_ACCESS_TOKEN: 'tiktok-token-de-teste',
   WHATSAPP_ACCESS_TOKEN: 'wa-token-de-teste',
   WHATSAPP_PHONE_NUMBER_ID: '3',
+  SUPABASE_URL: 'https://stub.supabase.co',
 };
+
+// Mídia enviada pelo painel: URL pública do Storage do próprio projeto (B30).
+const STORAGE_IMG = 'https://stub.supabase.co/storage/v1/object/public/product_images/a.jpg';
 
 let logAdminAction;
 let logger;
@@ -83,9 +87,34 @@ describe('admin/social-publish · entrada', () => {
     globalThis.fetch = vi.fn(async () =>
       reply(200, {}, { 'content-length': String(9 * 1024 * 1024) }),
     );
-    const res = await publish({ platform: 'facebook', mediaUrl: 'https://cdn.test/a.jpg' });
+    const res = await publish({ platform: 'facebook', mediaUrl: STORAGE_IMG });
     expect(res.statusCode).toBe(400);
     expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('o HEAD da imagem não segue redirecionamento (B30)', async () => {
+    globalThis.fetch = vi.fn(async () => reply(200, { id: 'post-1' }));
+    await publish({ platform: 'facebook', mediaUrl: STORAGE_IMG });
+    const [url, init] = globalThis.fetch.mock.calls[0];
+    expect(url).toBe(STORAGE_IMG);
+    expect(init).toMatchObject({ method: 'HEAD', redirect: 'error' });
+  });
+
+  it('mídia fora do Storage do projeto é 400, sem HEAD nem publicação (B30)', async () => {
+    globalThis.fetch = vi.fn();
+    const casos = [
+      'https://cdn.test/a.jpg',
+      'https://outro.supabase.co/storage/v1/object/public/product_images/a.jpg',
+      'https://stub.supabase.co/storage/v1/object/sign/product_files/a.pdf',
+      'https://stub.supabase.co/rest/v1/orders',
+      'https://user:senha@stub.supabase.co/storage/v1/object/public/product_images/a.jpg',
+    ];
+    for (const mediaUrl of casos) {
+      const res = await publish({ platform: 'facebook', caption: 'Oi', mediaUrl });
+      expect(res.statusCode, mediaUrl).toBe(400);
+      expect(res.body.error.code).toBe('VALIDATION_FAILED');
+    }
+    expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 
   it('vídeo do TikTok acima de 64 MB é 400', async () => {
@@ -97,7 +126,7 @@ describe('admin/social-publish · entrada', () => {
   it('rede não configurada responde 503 e não publica', async () => {
     delete process.env.PINTEREST_ACCESS_TOKEN;
     globalThis.fetch = vi.fn();
-    const res = await publish({ platform: 'pinterest', mediaUrl: 'https://cdn.test/a.jpg' });
+    const res = await publish({ platform: 'pinterest', mediaUrl: STORAGE_IMG });
     expect(res.statusCode).toBe(503);
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });
@@ -215,7 +244,7 @@ describe('admin/social-publish · TikTok', () => {
     expect(globalThis.fetch).toHaveBeenCalledTimes(1);
   });
 
-  it('com privacidade permitida, inicia o upload e audita sem a legenda', async () => {
+  it('com privacidade permitida, inicia o upload mas ainda NÃO audita (M30)', async () => {
     globalThis.fetch = vi
       .fn()
       .mockResolvedValueOnce(
@@ -225,8 +254,57 @@ describe('admin/social-publish · TikTok', () => {
     const res = await publish({ platform: 'tiktok', caption: 'legenda secreta', videoSize: 1024 });
     expect(res.statusCode).toBe(200);
     expect(String(globalThis.fetch.mock.calls[1][0])).toContain('video/init');
+    // O vídeo ainda vai do navegador para o TikTok: se esse envio falhar,
+    // nada foi publicado e a auditoria não pode dizer o contrário.
+    expect(logAdminAction).not.toHaveBeenCalled();
+  });
+
+  it('a confirmação do envio audita a publicação, sem legenda e sem chamar rede', async () => {
+    const limites = [];
+    resetModuleRegistry();
+    installPartialMock('../../lib/logger', { createLogger: () => logger });
+    installModuleMock('../../lib/admin-session', { ensureStoreSession: () => true });
+    installModuleMock('../../lib/admin-audit', { logAdminAction });
+    installPartialMock('../../lib/rate-limit', {
+      enforceRateLimit: async (_req, _res, config) => {
+        limites.push(config.bucket);
+        return { blocked: false };
+      },
+    });
+    handler = loadHandler('../admin/social-publish.js');
+    globalThis.fetch = vi.fn();
+
+    const res = await publish({
+      platform: 'tiktok',
+      action: 'confirm-upload',
+      publishId: 'v_pub_file~v2-1.7184728812937774097',
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+    // Balde próprio: confirmar não gasta a cota de publicações.
+    expect(limites).toEqual(['admin-social-confirm']);
     const audit = logAdminAction.mock.calls[0][0];
-    expect(audit.targetId).toBe('tiktok:p-1');
-    expect(JSON.stringify(audit.after)).not.toContain('legenda secreta');
+    expect(audit).toMatchObject({
+      action: 'publish',
+      targetType: 'social_post',
+      targetId: 'tiktok:v_pub_file~v2-1.7184728812937774097',
+    });
+    expect(audit.after).toMatchObject({ platform: 'tiktok', uploaded: true });
+  });
+
+  it('confirmação com id inválido ou de outra rede é 400 e não audita', async () => {
+    globalThis.fetch = vi.fn();
+    const casos = [
+      { platform: 'tiktok', action: 'confirm-upload' },
+      { platform: 'tiktok', action: 'confirm-upload', publishId: 'a b' },
+      { platform: 'tiktok', action: 'confirm-upload', publishId: 'x'.repeat(201) },
+      { platform: 'facebook', action: 'confirm-upload', publishId: 'p-1' },
+    ];
+    for (const body of casos) {
+      const res = await publish(body);
+      expect(res.statusCode).toBe(400);
+    }
+    expect(logAdminAction).not.toHaveBeenCalled();
   });
 });

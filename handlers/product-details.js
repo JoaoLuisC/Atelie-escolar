@@ -85,11 +85,17 @@ module.exports = async function productDetailsHandler(req, res) {
     // Descrição comum a todos os produtos (aba Produtos do painel). Best-effort:
     // falhar ao ler a configuração não pode derrubar a página do produto — no
     // pior caso o bloco simplesmente não aparece.
+    // Categoria DESATIVADA não aparece (pílula, JSON-LD, analytics), como no
+    // catálogo e na home (B29). O `categoryId` continua na resposta: o cupom
+    // por categoria precisa dele, ativa ou não.
     const [categoryRow, productDefaults] = await Promise.all([
       product.category_id
         ? getTableRow('categories', {
             select: 'name,slug',
-            filters: [{ column: 'id', value: product.category_id }],
+            filters: [
+              { column: 'id', value: product.category_id },
+              { column: 'active', value: true },
+            ],
           })
         : null,
       readSettingValue('productDefaults').catch((error) => {

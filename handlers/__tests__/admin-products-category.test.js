@@ -208,8 +208,12 @@ describe('/admin/products · editar não destrói o produto (ADM-23)', () => {
       description: 'desc',
       price: 9.9,
       original_price: 19.9,
-      image_url: 'https://cdn/a.png',
-      images: ['https://cdn/a.png', 'https://cdn/b.png'],
+      // Imagens no Storage: host fora da CSP (img-src) é recusado na gravação.
+      image_url: 'https://stub.supabase.co/storage/v1/object/public/product_images/a.png',
+      images: [
+        'https://stub.supabase.co/storage/v1/object/public/product_images/a.png',
+        'https://stub.supabase.co/storage/v1/object/public/product_images/b.png',
+      ],
       videos: [],
       download_url: 'product_files/a.pdf',
       category_id: CATEGORIA_REAL,
@@ -294,11 +298,102 @@ describe('/admin/products · editar não destrói o produto (ADM-23)', () => {
     expect(product.category).toBe('Decoração de Sala');
   });
 
+  it.each([
+    ['preço zero', { price: 0 }],
+    ['preço negativo', { price: -5 }],
+    ['nome em branco', { name: '   ' }],
+  ])('PUT com %s é 400 e não grava (B15)', async (_caso, mudanca) => {
+    const db = installFakeDb({ products: [produtoPausado()] });
+
+    const res = createRes();
+    await productsHandler(reqAdmin('PUT', { body: { id: PRODUTO_ID, ...mudanca } }), res);
+
+    expect(res.statusCode).toBe(400);
+    expect(db.products[0].price).toBe(9.9);
+    expect(db.products[0].name).toBe('[TESTE] Produto');
+  });
+
   it('GET ?id de produto inexistente é 404', async () => {
     installFakeDb({ products: [] });
     const res = createRes();
     await productsHandler(reqAdmin('GET', { query: { id: PRODUTO_ID } }), res);
     expect(res.statusCode).toBe(404);
+  });
+});
+
+describe('/admin/products · produto novo do admin nasce da dona (M26)', () => {
+  // Produto sem `seller_id` some do painel da loja, e com ele os pedidos e as
+  // devoluções dele. O admin da plataforma cadastrava assim.
+  const DONA = 'AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA';
+
+  beforeEach(() => {
+    vi.stubEnv('ADMIN_SESSION_SECRET', 'segredo-fixo-para-testes');
+    vi.stubEnv('APP_URL', APP_ORIGIN);
+    vi.stubEnv('APP_ENV', 'test');
+    vi.stubEnv('NODE_ENV', 'test');
+    vi.stubEnv('SUPABASE_URL', 'https://stub.supabase.co');
+    vi.stubEnv('SUPABASE_ANON_KEY', 'anon');
+    vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', 'service');
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  const categorias = () => [{ id: CATEGORIA_REAL, name: 'Festa Junina', slug: 'festa-junina' }];
+  const postAdmin = () =>
+    reqAdmin('POST', { body: { name: 'Kit QA', price: 19.9, categoryId: CATEGORIA_REAL } });
+
+  it('com a dona definida em settings, o produto já nasce dela', async () => {
+    const db = installFakeDb({
+      categories: categorias(),
+      settings: [{ setting_key: 'storeOwner', setting_value: { sellerId: DONA } }],
+    });
+
+    const res = createRes();
+    await productsHandler(postAdmin(), res);
+
+    expect(res.statusCode).toBe(201);
+    expect(db.products[0].seller_id).toBe(DONA.toLowerCase());
+  });
+
+  it('sem dona definida, segue como antes (sem dono)', async () => {
+    const db = installFakeDb({ categories: categorias(), settings: [] });
+
+    const res = createRes();
+    await productsHandler(postAdmin(), res);
+
+    expect(res.statusCode).toBe(201);
+    expect(db.products[0]).not.toHaveProperty('seller_id');
+  });
+
+  it('com seller_id obrigatório e sem dona, é 409 com o que fazer — não 500', async () => {
+    // Depois da migration 20261213040000, o banco recusa produto sem dono.
+    installFakeDb({ categories: categorias(), settings: [] });
+    const fakeDb = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (url, options = {}) => {
+      if (String(url).includes('/rest/v1/products') && options.method === 'POST') {
+        const body = {
+          code: '23502',
+          message: 'null value in column "seller_id" of relation "products" violates not-null',
+        };
+        return {
+          ok: false,
+          status: 400,
+          headers: { get: () => 'application/json' },
+          json: async () => body,
+          text: async () => JSON.stringify(body),
+        };
+      }
+      return fakeDb(url, options);
+    });
+
+    const res = createRes();
+    await productsHandler(postAdmin(), res);
+
+    expect(res.statusCode).toBe(409);
+    expect(res.body.error.message).toMatch(/Defina a dona da loja/);
   });
 });
 

@@ -1,6 +1,8 @@
+const crypto = require('node:crypto');
 const { ERROR_CODES, fail, guardMethod, ok } = require('../lib/http');
 const { createLogger } = require('../lib/logger');
 const { enforceRateLimit, RATE_LIMITS } = require('../lib/rate-limit');
+const { liftSuppression } = require('../lib/email-suppression');
 
 const log = createLogger('confirm-subscription');
 const {
@@ -8,12 +10,17 @@ const {
   serviceRoleHelpers: { getTableRow, updateTable },
 } = require('../lib/supabase');
 
+// Expiração real do token de confirmação (double opt-in exige posse recente).
+const CONFIRMATION_TTL_MS = 72 * 60 * 60 * 1000; // 72h
+// Folga para relógios levemente fora de sincronia entre servidor e banco.
+const CLOCK_SKEW_MS = 5 * 60 * 1000;
+
 /**
  * GET /api/confirm-subscription?token=...
  *
- * Conclui o double opt-in. Token único, single-use no sentido de que
- * uma vez confirmado, o registro fica `confirmed=true` (idempotente —
- * clicar de novo só retorna sucesso).
+ * Conclui o double opt-in. Token de uso único: a confirmação troca o token
+ * por outro que ninguém recebe, então clicar de novo no mesmo link responde
+ * 404 — o registro segue `confirmed=true`.
  *
  * Responde sempre 200 com `{ confirmed, alreadyConfirmed?, error? }`
  * — o frontend (página `/confirmar-inscricao`) decide a UI. Mantém o
@@ -79,20 +86,31 @@ module.exports = async function confirmSubscriptionHandler(req, res) {
       });
     }
 
+    const sentAt = new Date(subscriber.confirmation_sent_at || 0).getTime();
+
     // Registro descadastrado NÃO é reativado por um link de confirmação antigo:
-    // reinscrição exige um novo /subscribe (que gera token novo e limpa o unsub).
+    // só por um link emitido DEPOIS da saída (achado G6). /api/subscribe gera
+    // esse link sem limpar `unsubscribed_at` — quem limpa é este clique, que é
+    // a prova de posse do endereço e de vontade de voltar.
     if (subscriber.unsubscribed_at) {
-      return fail(res, {
-        status: 409,
-        code: ERROR_CODES.CONFLICT,
-        message: 'Inscrição cancelada. Inscreva-se novamente para reativar.',
-      });
+      const unsubscribedAt = new Date(subscriber.unsubscribed_at).getTime();
+      if (!sentAt || !(sentAt > unsubscribedAt)) {
+        return fail(res, {
+          status: 409,
+          code: ERROR_CODES.CONFLICT,
+          message: 'Inscrição cancelada. Inscreva-se novamente para reativar.',
+        });
+      }
     }
 
-    // Expiração real do token de confirmação (double opt-in exige posse recente).
-    const CONFIRMATION_TTL_MS = 72 * 60 * 60 * 1000; // 72h
-    const sentAt = new Date(subscriber.confirmation_sent_at || 0).getTime();
-    if (!sentAt || Date.now() - sentAt > CONFIRMATION_TTL_MS) {
+    // `confirmation_sent_at` no futuro é a sentinela das linhas de contato
+    // criadas pelo cron (handlers/cron-email-jobs.js): o token delas nunca foi
+    // enviado a ninguém, então não confirma nada.
+    if (
+      !sentAt ||
+      Date.now() - sentAt > CONFIRMATION_TTL_MS ||
+      sentAt > Date.now() + CLOCK_SKEW_MS
+    ) {
       // 410 Gone: o recurso existiu e não existe mais. Distingue "esse token
       // nunca valeu" (404) de "valeu e passou do prazo" (410), que é a
       // diferença entre "confira o link" e "peça um novo".
@@ -103,6 +121,11 @@ module.exports = async function confirmSubscriptionHandler(req, res) {
       });
     }
 
+    // Tira o endereço da lista de supressão (achado G5) ANTES de confirmar: se
+    // falhar, nada muda e a pessoa pode clicar de novo. Na ordem inversa ela
+    // veria "inscrição confirmada" e continuaria sem receber nada.
+    await liftSuppression(subscriber.email);
+
     // Confirma e invalida o token (uso único real).
     await updateTable(
       'email_subscribers',
@@ -111,7 +134,11 @@ module.exports = async function confirmSubscriptionHandler(req, res) {
         confirmed: true,
         confirmed_at: new Date().toISOString(),
         unsubscribed_at: null,
-        confirmation_token: null,
+        // Achado M16: `confirmation_token` é NOT NULL (migration phase3), e
+        // gravar `null` fazia este UPDATE falhar — ninguém conseguia
+        // confirmar. Um token aleatório novo, que ninguém recebe, invalida o
+        // link do e-mail do mesmo jeito.
+        confirmation_token: crypto.randomBytes(32).toString('base64url'),
       },
     );
 

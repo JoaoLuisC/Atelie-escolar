@@ -1,10 +1,32 @@
 const { isClientEventAllowed, recordEvent } = require('../lib/analytics-events');
 const { getSupabaseConfig } = require('../lib/supabase'); // helpers vêm de lib/analytics-events.js
 const { enforceRateLimit, RATE_LIMITS } = require('../lib/rate-limit');
-const { guardMethod } = require('../lib/http');
+const { ERROR_CODES, fail, guardMethod } = require('../lib/http');
 const { createLogger } = require('../lib/logger');
 
 const log = createLogger('track-event');
+
+// Achado G2: o parser JSON global aceita 1 MB (lib/express-app.js), e era esse
+// o tamanho que chegava aqui e ia para o banco. Um evento legítimo tem poucas
+// centenas de bytes; 16 KB é folga larga. O teto fica NESTE handler (e não no
+// parser global) porque só este endpoint é anônimo e grava o corpo quase como
+// veio. O tamanho do que é gravado tem outro teto, menor, em
+// lib/analytics-events.js.
+const MAX_BODY_BYTES = 16 * 1024;
+
+/**
+ * Tamanho do corpo recebido: o `content-length` declarado ou, sem ele (envio
+ * em partes), o do JSON já lido.
+ */
+function bodySize(req) {
+  const declared = Number(req.headers?.['content-length']);
+  if (Number.isFinite(declared) && declared >= 0) return declared;
+  try {
+    return Buffer.byteLength(JSON.stringify(req.body ?? {}), 'utf8');
+  } catch {
+    return Number.POSITIVE_INFINITY;
+  }
+}
 
 module.exports = async function trackEventHandler(req, res) {
   if (guardMethod(req, res, ['POST'])) return;
@@ -24,6 +46,16 @@ module.exports = async function trackEventHandler(req, res) {
   // colateral e ignora o resultado, exatamente como já ignora os 204.
   const gate = await enforceRateLimit(req, res, RATE_LIMITS.trackEvent);
   if (gate.blocked) return;
+
+  // 413 em vez do 204 silencioso: o front ignora a resposta de qualquer jeito,
+  // e um status de erro deixa o abuso visível nos logs da plataforma.
+  if (bodySize(req) > MAX_BODY_BYTES) {
+    return fail(res, {
+      status: 413,
+      code: ERROR_CODES.VALIDATION_FAILED,
+      message: 'Evento grande demais.',
+    });
+  }
 
   try {
     if (!getSupabaseConfig()) {

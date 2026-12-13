@@ -61,6 +61,24 @@ describe('<SalesStudyTab />', () => {
     expect(await screen.findByText(/cresceram com o Painel Outono/)).toBeInTheDocument();
   });
 
+  it('estouro de tempo relê a análise salva e mostra a que o servidor gerou (M31)', async () => {
+    const incerto = Object.assign(new Error('pode ter sido gerada'), {
+      name: 'TimeoutError',
+      uncertain: true,
+    });
+    fetchSalesStudy
+      .mockResolvedValueOnce({ study: null, aiConfigured: true })
+      .mockResolvedValueOnce({ study: STUDY, aiConfigured: true });
+    generateSalesStudy.mockRejectedValue(incerto);
+    render(<SalesStudyTab />);
+
+    expect(await screen.findByText(/Nenhuma análise ainda/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Gerar nova análise/ }));
+
+    expect(await screen.findByText(/cresceram com o Painel Outono/)).toBeInTheDocument();
+    expect(fetchSalesStudy).toHaveBeenCalledTimes(2);
+  });
+
   it('sem IA configurada, avisa sem esconder os números', async () => {
     fetchSalesStudy.mockResolvedValue({ study: null, aiConfigured: false });
     render(<SalesStudyTab />);

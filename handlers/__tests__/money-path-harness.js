@@ -202,6 +202,21 @@ function matchOperator(row, column, operator, rawValue) {
         .replace(/^\(|\)$/g, '')
         .split(',')
         .includes(String(actual));
+    // Busca sem caixa de lib/coupons.js (pedido antigo gravado como
+    // "Ana@Ex.com"): `%` e `_` são curingas, `\` escapa.
+    case 'ilike': {
+      let pattern = '';
+      for (let i = 0; i < value.length; i += 1) {
+        const char = value[i];
+        if (char === '\\' && i + 1 < value.length) {
+          i += 1;
+          pattern += value[i].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        } else if (char === '%') pattern += '.*';
+        else if (char === '_') pattern += '.';
+        else pattern += char.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      }
+      return new RegExp(`^${pattern}$`, 'i').test(String(actual ?? ''));
+    }
     // Faixas de data (relatórios do painel): datas ISO comparam bem como
     // texto; números comparam como número.
     case 'gte':
@@ -228,6 +243,18 @@ function matchListFilters(row, filters = []) {
 function matchUpdateFilters(row, filters = {}) {
   return Object.entries(filters).every(([column, spec]) => {
     const raw = String(spec);
+    // `or=(col.op.valor,col.op.valor)` do PostgREST. Só a forma simples, sem
+    // vírgula dentro do valor (o `in.(a,b)` dentro de um `or` lança).
+    if (column === 'or') {
+      const inner = raw.replace(/^\(|\)$/g, '');
+      if (inner.includes('(')) throw new Error(`fake supabase: or aninhado não suportado "${raw}"`);
+      return inner.split(',').some((clause) => {
+        const [col, operator, ...rest] = clause.split('.');
+        if (!col || !operator)
+          throw new Error(`fake supabase: cláusula de or inválida "${clause}"`);
+        return matchOperator(row, col, operator, rest.join('.'));
+      });
+    }
     const separator = raw.indexOf('.');
     if (separator < 0) throw new Error(`fake supabase: filtro sem operador "${column}=${raw}"`);
     return matchOperator(row, column, raw.slice(0, separator), raw.slice(separator + 1));
@@ -235,16 +262,45 @@ function matchUpdateFilters(row, filters = {}) {
 }
 
 /**
+ * Aplica o `select` como o PostgREST: só as colunas pedidas voltam, e coluna
+ * pedida que a linha não tem volta `null` (M1 da revisão de 12/12/2026).
+ *
+ * Antes o fake devolvia a linha inteira, e um handler que esquecia uma coluna
+ * no `select` (o `payment_id` do pedido, no webhook) lia o valor do fake e
+ * passava no teste — em produção, o campo vinha `undefined`.
+ *
+ * Fica de fora o que o fake não modela: `*` e recursos embutidos `tabela(...)`
+ * devolvem a linha inteira. `alias:coluna` e `coluna::tipo` são aceitos.
+ */
+function projectRow(row, select) {
+  if (typeof select !== 'string' || !select.trim() || /[*(]/.test(select)) {
+    return { ...row };
+  }
+  const projected = {};
+  for (const field of select.split(',')) {
+    const trimmed = field.trim();
+    if (!trimmed) continue;
+    const match = /^(?:(\w+):)?(\w+)(?:::\w+)?$/.exec(trimmed);
+    if (!match) throw new Error(`fake supabase: coluna de select não suportada "${trimmed}"`);
+    const [, alias, column] = match;
+    projected[alias || column] = row[column] === undefined ? null : row[column];
+  }
+  return projected;
+}
+
+/**
  * Banco em memória com as poucas tabelas do caminho do dinheiro.
  *
- * Reproduz três comportamentos do Postgres que SÃO o controle sob teste:
+ * Reproduz quatro comportamentos do Postgres que SÃO o controle sob teste:
  *  • UPDATE condicional devolve as linhas AFETADAS (`Prefer: return=representation`),
  *    então 0 linhas ⇒ "outro processo venceu a corrida" — é assim que
  *    webhook.js decide `isFirstApproval` e download.js decide o uso único;
  *  • `download_tokens` tem UNIQUE(order_id, product_id) (migration
  *    phase5_payment_hardening) e viola com 23505/409;
- *  • o filtro é aplicado de verdade, então um handler que "esquecer" o
- *    `neq.approved` passa a sobrescrever o pedido e o teste acusa.
+ *  • o filtro é aplicado de verdade, então um handler que "esquecer" a guarda
+ *    de pedido em aberto passa a sobrescrever o pedido e o teste acusa;
+ *  • o `select` é respeitado (`projectRow`): coluna fora da lista não volta,
+ *    então um handler que lê campo que não pediu falha aqui como em produção.
  */
 export function createSupabaseStore(initial = {}) {
   const state = {
@@ -253,6 +309,8 @@ export function createSupabaseStore(initial = {}) {
     download_tokens: [],
     products: [],
     download_logs: [],
+    // Contador individual das RPCs de cupom (migration 20261031010000).
+    coupon_customer_usage: [],
     // Tabelas extras declaradas pelo teste (ex.: `coupons` no checkout).
     //
     // A lista era FIXA, e o efeito colateral foi caro: um handler que tocasse
@@ -276,7 +334,7 @@ export function createSupabaseStore(initial = {}) {
   const listTableRows = vi.fn(async (name, options = {}) =>
     table(name)
       .filter((row) => matchListFilters(row, options.filters))
-      .map((row) => ({ ...row })),
+      .map((row) => projectRow(row, options.select)),
   );
 
   const getTableRow = vi.fn(async (name, options = {}) => {
@@ -357,27 +415,95 @@ export function createSupabaseStore(initial = {}) {
     return affected.map((row) => ({ ...row }));
   });
 
+  // ── RPCs de cupom: espelho de 20261213010000_coupon_reservation_hardening ──
+  // Mesmas regras do SQL (ativo, datas, teto global, teto individual efetivo,
+  // "primeira compra" revalidada), sem o lock — o fake é sequencial.
+
+  function customerUsageRow(couponId, customerKey) {
+    let row = table('coupon_customer_usage').find(
+      (entry) => String(entry.coupon_id) === String(couponId) && entry.customer_key === customerKey,
+    );
+    if (!row) {
+      row = { coupon_id: couponId, customer_key: customerKey, used_count: 0 };
+      table('coupon_customer_usage').push(row);
+    }
+    return row;
+  }
+
+  function incrementCouponUsage({ p_coupon_id: couponId, p_customer_key: customerKey }) {
+    const coupon = table('coupons').find((row) => String(row.id) === String(couponId));
+    const now = Date.now();
+    if (
+      !coupon ||
+      coupon.active === false ||
+      (coupon.valid_from && Date.parse(coupon.valid_from) > now) ||
+      (coupon.valid_until && Date.parse(coupon.valid_until) < now) ||
+      (coupon.max_uses !== null &&
+        coupon.max_uses !== undefined &&
+        Number(coupon.used_count || 0) >= Number(coupon.max_uses))
+    ) {
+      return null;
+    }
+
+    const perCustomerLimit =
+      coupon.max_uses_per_customer ?? (coupon.audience === 'new_customers' ? 1 : null);
+    if (perCustomerLimit !== null || coupon.audience === 'purchase_milestone') {
+      if (!String(customerKey || '').trim()) return null;
+      const usage = customerUsageRow(coupon.id, customerKey);
+      if (perCustomerLimit !== null && usage.used_count >= perCustomerLimit) return null;
+
+      if (['purchase_milestone', 'new_customers'].includes(coupon.audience)) {
+        const uuid = /^user:([0-9a-fA-F-]{36})$/.exec(customerKey)?.[1];
+        if (!uuid) return null;
+        const approved = table('orders').filter((order) => order.payment_status === 'approved');
+        if (coupon.audience === 'purchase_milestone') {
+          const earned = Math.floor(
+            approved.filter((order) => order.customer_id === uuid).length /
+              Math.max(Number(coupon.purchases_required) || 1, 1),
+          );
+          if (usage.used_count >= earned) return null;
+        } else {
+          const email = (state.profiles || [])
+            .find((profile) => profile.id === uuid)
+            ?.email?.toLowerCase();
+          const hasPurchase = approved.some(
+            (order) =>
+              order.customer_id === uuid ||
+              (email && String(order.customer_email || '').toLowerCase() === email),
+          );
+          if (hasPurchase) return null;
+        }
+      }
+      usage.used_count += 1;
+    }
+
+    coupon.used_count = Number(coupon.used_count || 0) + 1;
+    return coupon.used_count;
+  }
+
+  function decrementCouponUsage({ p_coupon_id: couponId, p_customer_key: customerKey }) {
+    const coupon = table('coupons').find((row) => String(row.id) === String(couponId));
+    if (!coupon) return null;
+    coupon.used_count = Math.max(0, Number(coupon.used_count || 0) - 1);
+    if (customerKey) {
+      const usage = table('coupon_customer_usage').find(
+        (entry) =>
+          String(entry.coupon_id) === String(couponId) && entry.customer_key === customerKey,
+      );
+      if (usage) usage.used_count = Math.max(0, usage.used_count - 1);
+    }
+    return coupon.used_count;
+  }
+
   const supabaseRequest = vi.fn(async (path, options = {}) => {
     const payload = options.body ? JSON.parse(options.body) : {};
 
     if (path === 'rpc/increment_coupon_usage') {
-      const coupon = table('coupons').find(
-        (row) =>
-          String(row.id) === String(payload.p_coupon_id) &&
-          (row.max_uses === null ||
-            row.max_uses === undefined ||
-            Number(row.used_count || 0) < Number(row.max_uses)),
-      );
-      if (!coupon) return null;
-      coupon.used_count = Number(coupon.used_count || 0) + 1;
-      return coupon.used_count;
+      return incrementCouponUsage(payload);
     }
 
     if (path === 'rpc/decrement_coupon_usage') {
-      const coupon = table('coupons').find((row) => String(row.id) === String(payload.p_coupon_id));
-      if (!coupon) return null;
-      coupon.used_count = Math.max(0, Number(coupon.used_count || 0) - 1);
-      return coupon.used_count;
+      return decrementCouponUsage(payload);
     }
 
     if (path === 'rpc/release_coupon_reservation') {
@@ -390,9 +516,16 @@ export function createSupabaseStore(initial = {}) {
       );
       if (!order) return false;
 
+      // Pelo id; o código só para pedido gravado sem `coupon_id`. Sem cupom, o
+      // pedido NÃO é marcado (B13).
+      const coupon =
+        order.coupon_id !== null && order.coupon_id !== undefined
+          ? table('coupons').find((row) => String(row.id) === String(order.coupon_id))
+          : table('coupons').find((row) => row.code === order.coupon_code);
+      if (!coupon) return false;
+
       order.coupon_released_at = '2026-10-26T00:00:00.000Z';
-      const coupon = table('coupons').find((row) => row.code === order.coupon_code);
-      if (coupon) coupon.used_count = Math.max(0, Number(coupon.used_count || 0) - 1);
+      decrementCouponUsage({ p_coupon_id: coupon.id, p_customer_key: order.coupon_customer_key });
       return true;
     }
 
@@ -429,7 +562,13 @@ export function createSupabaseStore(initial = {}) {
 
 /** Mock de lib/supabase.js apoiado num store — configurado, nunca vazio. */
 export function installSupabaseMock(store) {
+  // Constantes e o helper de lotes são lógica pura (recebem a função de
+  // listagem por parâmetro): vêm do módulo real e passam pelo store.
+  const { MAX_PAGED_ROWS, PAGE_SIZE, listTableRowsInChunks } = requireCjs('../../lib/supabase');
   return installModuleMock('../../lib/supabase', {
+    MAX_PAGED_ROWS,
+    PAGE_SIZE,
+    listTableRowsInChunks,
     getSupabaseConfig: () => ({
       url: 'https://projeto-teste.supabase.co',
       anonKey: 'anon-de-teste',

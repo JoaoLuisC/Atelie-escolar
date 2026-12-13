@@ -221,6 +221,18 @@ describe('checkout — invariante de dinheiro (regra E3)', () => {
       // que obrigava a tolerância de 1 centavo.
       expect(created).toHaveLength(1);
       expect(chargedCentsFrom(created[0])).toBe(totalCents);
+
+      // B7: cada item guarda o que custou DE FATO (desconto rateado). A soma
+      // fecha com o total, e é ela que o painel da professora usa de receita.
+      const chargedItemsCents = itens.reduce(
+        (total, item) => total + Math.round(Number(item.charged_total) * 100),
+        0,
+      );
+      expect(chargedItemsCents).toBe(totalCents);
+      if (coupon) {
+        // O pedido aponta para o cupom pelo id (B13), não só pelo código.
+        expect(order.coupon_id).toBe('c1');
+      }
     });
   }
 

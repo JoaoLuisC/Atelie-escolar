@@ -88,6 +88,9 @@ export function ProductDetailsPage() {
   // LOJA-15: "Tentar novamente" refaz a busca sem recarregar a página.
   const [attempt, setAttempt] = useState(0);
   const [activeMediaIndex, setActiveMediaIndex] = useState(0);
+  // M29: vídeo que o navegador não conseguiu carregar (CSP, arquivo removido,
+  // formato) vira aviso — antes o player ficava vazio, sem explicação.
+  const [brokenVideoUrl, setBrokenVideoUrl] = useState('');
 
   useEffect(() => {
     let isMounted = true;
@@ -271,8 +274,25 @@ export function ProductDetailsPage() {
                     allowFullScreen
                     className="h-full w-full"
                   />
+                ) : brokenVideoUrl === activeMedia.url ? (
+                  <div
+                    role="status"
+                    className="flex h-full w-full flex-col items-center justify-center gap-2 p-6 text-center text-sm text-slate-600"
+                  >
+                    <i
+                      className="bi bi-exclamation-triangle text-4xl text-slate-400"
+                      aria-hidden="true"
+                    />
+                    <p>Não foi possível carregar este vídeo. Tente de novo mais tarde.</p>
+                  </div>
                 ) : (
-                  <video src={activeMedia.url} controls className="h-full w-full object-contain" />
+                  <video
+                    key={activeMedia.url}
+                    src={activeMedia.url}
+                    controls
+                    onError={() => setBrokenVideoUrl(activeMedia.url)}
+                    className="h-full w-full object-contain"
+                  />
                 )}
               </div>
 

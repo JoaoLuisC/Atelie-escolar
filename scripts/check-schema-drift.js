@@ -57,11 +57,22 @@ const FUNCOES = [
   'product_sales_counts',
   'rate_limit_hit',
   'find_profile_id_by_email',
+  // Revisão de 12/12/2026: código de cupom imutável depois do uso (20261213010000).
+  'coupons_lock_code_after_use',
+  // Revisão de 12/12/2026, grupo de autenticação (20261213020000..03).
+  'bump_profile_session_version',
+  'rate_limit_hit_distinct',
+  'rate_limit_peek',
+  'remove_email_from_coupons',
   'slugify',
   'handle_new_user',
   'profiles_guard_privileged_cols',
   'prevent_admin_audit_mutation',
   'set_updated_at',
+  // Revisão de 12/12/2026 (20261213030000 e 20261213030003).
+  'email_suppression_hash',
+  'record_email_suppression',
+  'purge_old_admin_audit_log',
 ];
 
 const TABELAS_DE_MIGRATION = [
@@ -73,6 +84,7 @@ const TABELAS_DE_MIGRATION = [
   'email_sent_log',
   'admin_audit_log',
   'rate_limit_hit',
+  'email_suppressions',
 ];
 
 const TABELAS_COM_RLS = [
@@ -96,6 +108,7 @@ const TABELAS_COM_RLS = [
   'rate_limit_hit',
   'coupon_customer_usage',
   'refund_requests',
+  'email_suppressions',
 ];
 
 const OK = '  OK  ';

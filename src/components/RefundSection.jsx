@@ -3,6 +3,7 @@ import PropTypes from 'prop-types';
 import { RefundForm } from './RefundForm';
 import { requestRefund } from '../services/downloads';
 import { useToast } from '../hooks/useToast';
+import { ERROR_CODES } from '../constants/error-codes';
 
 export const REFUND_STATUS_LABELS = {
   open: 'aberta',
@@ -26,10 +27,28 @@ export function RefundSection({ orderCode, internalOrderId, refunds }) {
   const [phone, setPhone] = useState('');
   const [pending, setPending] = useState(false);
   const [receipt, setReceipt] = useState('');
+  // Conferindo a elegibilidade antes de abrir o formulário (M35).
+  const [opening, setOpening] = useState(false);
+  // O fluxo mudou com a tela aberta (baixou o arquivo, venceu o prazo).
+  const [flowNotice, setFlowNotice] = useState('');
 
   const existing = refunds.requestFor(internalOrderId);
   const eligibility = refunds.eligibilityFor(orderCode);
   const support = eligibility?.flow === 'support';
+
+  // A elegibilidade era lida só na montagem (M35): se ela baixasse o arquivo
+  // na mesma tela, o botão continuava "Desistir". Relê antes de abrir.
+  async function openForm() {
+    setReceipt('');
+    setCategory('');
+    setReason('');
+    setPhone('');
+    setFlowNotice('');
+    setOpening(true);
+    const fresh = await refunds.reload();
+    setOpening(false);
+    if (fresh !== false) setOpen(true);
+  }
 
   async function handleSubmit(event) {
     event.preventDefault();
@@ -53,11 +72,27 @@ export function RefundSection({ orderCode, internalOrderId, refunds }) {
         );
       }
       setOpen(false);
+      setFlowNotice('');
       setCategory('');
       setReason('');
       setPhone('');
       refunds.reload();
     } catch (error) {
+      // O servidor recalculou o fluxo para suporte (M35): repetir o envio daria
+      // o mesmo erro até virar 429. Relê a elegibilidade e o formulário passa a
+      // ser o de suporte, com o aviso.
+      if (error?.code === ERROR_CODES.REFUND_FLOW_CHANGED) {
+        setCategory('');
+        const fresh = await refunds.reload();
+        if (fresh === false) {
+          setOpen(false);
+          return;
+        }
+        setFlowNotice(
+          'A situação deste pedido mudou. Agora é um pedido de suporte: confira abaixo.',
+        );
+        return;
+      }
       pushToast(error?.message || 'Não foi possível registrar a solicitação.', 'error');
     } finally {
       setPending(false);
@@ -101,20 +136,19 @@ export function RefundSection({ orderCode, internalOrderId, refunds }) {
           </p>
           <button
             type="button"
-            disabled={!refunds.loaded}
-            onClick={() => {
-              setReceipt('');
-              setCategory('');
-              setReason('');
-              setPhone('');
-              setOpen(true);
-            }}
+            disabled={!refunds.loaded || opening}
+            onClick={openForm}
             className="inline-flex min-h-[44px] items-center rounded-lg border border-rose-200 bg-white px-3.5 py-1.5 text-sm font-semibold text-rose-700 disabled:opacity-60"
           >
             {support ? 'Pedir suporte ou devolução' : 'Desistir da compra'}
           </button>
         </div>
       )}
+      {open && flowNotice ? (
+        <p role="status" className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+          {flowNotice}
+        </p>
+      ) : null}
       {open ? (
         <RefundForm
           orderId={orderCode}

@@ -227,6 +227,8 @@ export function CustomerAuthPage() {
   const {
     authReady,
     customerSession,
+    customerOAuthPending,
+    customerOAuthError,
     loginCustomer,
     loginCustomerGoogle,
     registerCustomer,
@@ -249,6 +251,11 @@ export function CustomerAuthPage() {
   const [cameFromOAuth] = useState(
     () => new URLSearchParams(location.search).get('oauth') === 'google' && !oauthError,
   );
+  // M38: a troca do Google acontece no AuthProvider. Enquanto ela roda, a tela
+  // diz que está concluindo; se falhar (429 do servidor, código vencido), o
+  // erro aparece aqui em vez de o formulário voltar igual, sem aviso.
+  const finishingGoogleLogin = cameFromOAuth && customerOAuthPending && !customerSession?.email;
+  const googleError = oauthError || customerOAuthError || '';
   const deleteToken = new URLSearchParams(location.search).get('delete_token') || '';
   const [deleting, setDeleting] = useState(false);
   const [deleteRequested, setDeleteRequested] = useState(false);
@@ -414,10 +421,19 @@ export function CustomerAuthPage() {
   if (mode === 'login') {
     authForm = (
       <>
+        {finishingGoogleLogin ? (
+          <p
+            role="status"
+            className="mb-3 rounded-lg bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-800 ring-1 ring-sky-200"
+          >
+            Concluindo login com Google…
+          </p>
+        ) : null}
+
         <button
           type="button"
           onClick={submitGoogleLogin}
-          disabled={loading}
+          disabled={loading || finishingGoogleLogin}
           className="inline-flex min-h-11 w-full items-center justify-center gap-3 rounded-xl border border-[#747775] bg-white px-4 py-2.5 text-sm font-medium text-[#1f1f1f] shadow-sm transition hover:bg-slate-50 disabled:opacity-60"
         >
           <GoogleLogo />
@@ -434,12 +450,12 @@ export function CustomerAuthPage() {
           <span className="h-px flex-1 bg-slate-200" />
         </div>
 
-        {oauthError && !loginError ? (
+        {googleError && !loginError ? (
           <p
             role="alert"
             className="mb-3 rounded-lg bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 ring-1 ring-rose-200"
           >
-            {oauthError}
+            {googleError}
           </p>
         ) : null}
 

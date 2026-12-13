@@ -337,6 +337,36 @@ describe('reemissão de link gasto (ACH-01)', () => {
     expect(res.body.order.downloadTokens[0].available).toBe(false);
   });
 
+  it('o teto vale mesmo depois da purga dos logs: conta download_count do token (B34)', async () => {
+    // `download_logs` some em 12 meses (purge_old_logs). Contando só os logs,
+    // o teto virava "5 a cada 12 meses".
+    const { store, handler } = arrange({
+      order: pedidoAprovado(),
+      tokens: [tokenGasto({ download_count: 5 })],
+    });
+
+    const res = createMockRes();
+    await handler(verifyRequest(), res);
+
+    expect(store.rows('download_tokens')[0].token).toBe(TOKEN_DO_WEBHOOK);
+    expect(res.body.order.downloadTokens[0].available).toBe(false);
+  });
+
+  it('reemitir NÃO apaga a prova de download usada na devolução (M6)', async () => {
+    const { store, handler } = arrange({
+      order: pedidoAprovado(),
+      tokens: [tokenGasto({ first_used_at: '2026-08-12T10:10:00.000Z', download_count: 1 })],
+    });
+
+    await handler(verifyRequest(), createMockRes());
+
+    const [linha] = store.rows('download_tokens');
+    expect(linha.token).not.toBe(TOKEN_DO_WEBHOOK);
+    expect(linha.used).toBe(false);
+    expect(linha.first_used_at).toBe('2026-08-12T10:10:00.000Z');
+    expect(linha.download_count).toBe(1);
+  });
+
   it('pedido NÃO aprovado nunca ganha link novo', async () => {
     // Sem pagamento aprovado no MP: o pedido continua pendente.
     const { store, handler } = arrange({ tokens: [tokenGasto()], searchResults: [] });

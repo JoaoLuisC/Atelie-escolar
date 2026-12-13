@@ -11,8 +11,9 @@ const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
  * UI minimalista para footer do Shell. Após submit, exibe mensagem
  * inline pedindo para confirmar o email — não navega.
  *
- * O backend (/api/subscribe) sempre responde 200 com mensagem genérica
- * (não confirma se o email já existia — privacidade básica).
+ * O backend (/api/subscribe) só responde sucesso quando o e-mail de
+ * confirmação saiu (ou já tinha saído há pouco, `alreadySent`); se o envio
+ * falhar, devolve erro e a tela mostra a mensagem dele.
  */
 export function NewsletterSignup({ source = 'footer', className = '' }) {
   const [email, setEmail] = useState('');
@@ -41,12 +42,12 @@ export function NewsletterSignup({ source = 'footer', className = '' }) {
         return;
       }
 
-      setStatus({
-        type: 'success',
-        message: data.alreadyConfirmed
-          ? 'Você já está inscrito. Obrigada!'
-          : 'Confirmação enviada — verifique sua caixa de entrada e clique no link.',
-      });
+      let message = 'Confirmação enviada — verifique sua caixa de entrada e clique no link.';
+      if (data.alreadyConfirmed) message = 'Você já está inscrito. Obrigada!';
+      else if (data.alreadySent) {
+        message = 'Já enviamos o link há pouco — confira a caixa de entrada e o spam.';
+      }
+      setStatus({ type: 'success', message });
       setEmail('');
     } catch (err) {
       setStatus({ type: 'error', message: err.message || 'Erro de conexão.' });

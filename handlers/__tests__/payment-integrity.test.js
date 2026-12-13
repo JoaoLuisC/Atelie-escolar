@@ -151,6 +151,11 @@ function arrangeVerify({
   const security = installSecurityLoggerMock();
   installRateLimitPassthrough();
 
+  // Desde a M5 o verify-payment roda os mesmos efeitos da primeira aprovação
+  // que o webhook (lib/order-approval.js), inclusive o evento `payment_approved`.
+  const recordEvent = vi.fn(async () => {});
+  installModuleMock('../../lib/analytics-events', { recordEvent });
+
   const ensureCustomerAccountFromCheckout = vi.fn(async () => {});
   installModuleMock('../../lib/customer-account-provisioning', {
     ensureCustomerAccountFromCheckout,
@@ -174,6 +179,7 @@ function arrangeVerify({
   return {
     store,
     security,
+    recordEvent,
     ensureCustomerAccountFromCheckout,
     sdk,
     handler: loadHandler('../verify-payment.js'),
@@ -354,10 +360,14 @@ describe('reconciliação de valor pago × total do pedido (P0-1)', () => {
       expect(tokens[0].token).toMatch(/^[0-9a-f]{64}$/);
       expect(new Date(tokens[0].expires_at).getTime()).toBeGreaterThan(Date.now());
 
-      // A transição precisa ser condicional (`neq.approved`), senão reentrega
-      // do MP sobrescreve completed_at. Ver webhook-idempotency.test.js.
+      // A transição precisa ser condicional (só de um estado em aberto), senão
+      // reentrega do MP sobrescreve completed_at e um pedido estornado volta a
+      // aprovado (M3). Ver webhook-idempotency.test.js.
       const [, filters] = store.spies.updateTable.mock.calls[0];
-      expect(filters).toMatchObject({ id: `eq.${ORDER_ID}`, payment_status: 'neq.approved' });
+      expect(filters).toMatchObject({
+        id: `eq.${ORDER_ID}`,
+        payment_status: 'in.(pending,rejected,cancelled)',
+      });
 
       expect(recordEvent).toHaveBeenCalledTimes(1);
       expect(recordEvent.mock.calls[0][0].eventName).toBe('payment_approved');

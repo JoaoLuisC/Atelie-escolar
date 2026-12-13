@@ -8,11 +8,13 @@ const {
   normalizeSlug,
   productCreateSchema,
   productPatchSchema,
+  productUpdateSchema,
   uuidId,
 } = require('../../validation/admin.schemas');
 const { validateProductMedia } = require('../../lib/product-media');
 const { getStaffSession } = require('../../lib/admin-session');
 const { getSellerScope } = require('../../lib/seller-scope');
+const { getStoreOwnerId } = require('../../lib/store-owner');
 
 /** Erro de validação no formato que a factory despacha por `fail()`. */
 function invalid(message) {
@@ -24,13 +26,17 @@ function invalid(message) {
 // regra (F2), e slug divergente entre criar produto e criar categoria produz
 // categoria duplicada no menu da loja.
 
-/** Links de imagem/vídeo/arquivo do payload já montado. */
-function mediaProblem(payload) {
+/**
+ * Links de imagem/vídeo/arquivo do payload já montado. `sellerId` (sessão de
+ * professora que mudou o arquivo) exige o arquivo na pasta dela — M25.
+ */
+function mediaProblem(payload, sellerId = null) {
   return validateProductMedia({
     images: payload.images,
     imageUrl: payload.image_url,
     videos: payload.videos,
     downloadUrl: payload.download_url,
+    sellerId,
   });
 }
 
@@ -253,17 +259,46 @@ async function createProduct(body, req) {
   const category = await resolveCategoryId(body.categoryId ?? body.category);
   if (category.error) return category.error;
   const payload = toProductPayload({ ...body, category_id: category.id });
-  const mediaError = mediaProblem(payload);
+  const mediaError = mediaProblem(payload, getSellerScope(req)?.sellerId);
   if (mediaError) return invalid(mediaError);
-  // Produto criado pela dona da loja já nasce dela (products.seller_id); o
-  // admin da plataforma cria sem dono e atribui em "Professores e clientes".
+  // Produto criado pela dona da loja já nasce dela (products.seller_id). O
+  // criado pelo admin da plataforma nasce da DONA (`settings.storeOwner`): sem
+  // dono, ele sumia do painel da loja, e com ele os pedidos e as devoluções
+  // (M26). Para outro professor, o admin reatribui em "Professores e clientes".
   const session = getStaffSession(req);
-  if (session?.role === 'seller' && session.userId) payload.seller_id = session.userId;
-  const [created] = await insertIntoTable('products', payload);
-  return { status: 201, body: { id: String(created.id) } };
+  if (session?.role === 'seller' && session.userId) {
+    payload.seller_id = session.userId;
+  } else {
+    const ownerId = await getStoreOwnerId();
+    if (ownerId) payload.seller_id = ownerId.toLowerCase();
+  }
+  // Criado já na loja por quem administra = aprovado (ver teacher/products.js).
+  if (payload.active) payload.approved_at = new Date().toISOString();
+  try {
+    const [created] = await insertIntoTable('products', payload);
+    return {
+      status: 201,
+      body: { id: String(created.id) },
+      audit: { before: null, after: payload },
+    };
+  } catch (error) {
+    // 23502 = not_null_violation: a migration 20261213040000 torna
+    // `seller_id` obrigatório quando todo produto já tem dona. Sem dona
+    // definida, não há a quem atribuir o produto novo.
+    if (error?.details?.code === '23502') {
+      return {
+        error: {
+          status: 409,
+          code: ERROR_CODES.CONFLICT,
+          message: 'Defina a dona da loja antes de cadastrar produtos por aqui.',
+        },
+      };
+    }
+    throw error;
+  }
 }
 
-async function updateProduct(body) {
+async function updateProduct(body, scope = null) {
   const parsedId = parse(uuidId, body.id);
   if (!parsedId.ok) return invalid('id é obrigatório');
   const id = parsedId.data;
@@ -292,10 +327,23 @@ async function updateProduct(body) {
     categoryId = category.id;
   }
   const payload = toProductPayload({ ...body, category_id: categoryId }, existing);
-  const mediaError = mediaProblem(payload);
+  // Nome e preço com as regras do POST, conferidos no produto como vai ser
+  // salvo (B15): o PUT gravava `price: 0` e nome em branco com o produto à venda.
+  const valid = parse(productUpdateSchema, { id, name: payload.name, price: payload.price });
+  if (!valid.ok) return invalid(valid.message);
+  payload.name = valid.data.name;
+  // A pasta da professora só é exigida quando ELA troca o arquivo: o produto
+  // antigo, com arquivo enviado antes da pasta existir, continua editável.
+  const fileChanged =
+    String(payload.download_url || '').trim() !== String(existing.download_url || '').trim();
+  const mediaError = mediaProblem(payload, fileChanged ? scope?.sellerId : null);
   if (mediaError) return invalid(mediaError);
+  // Ativar pelo wizard também é aprovar (mesma regra do PATCH abaixo).
+  if (payload.active === true && existing.active !== true) {
+    payload.approved_at = new Date().toISOString();
+  }
   await updateTable('products', { id: `eq.${id}` }, payload);
-  return { status: 200, body: {} };
+  return { status: 200, body: {}, audit: { before: existing, after: payload } };
 }
 
 async function patchProduct(body) {
@@ -308,20 +356,33 @@ async function patchProduct(body) {
   }
 
   const { id, active, featured } = parsed.data;
-  const payload = { updated_at: new Date().toISOString() };
-  if (active !== undefined) payload.active = active;
-  if (featured !== undefined) payload.featured = featured;
+  const changes = {};
+  if (active !== undefined) changes.active = active;
+  if (featured !== undefined) changes.featured = featured;
+  // Ativar por aqui é a APROVAÇÃO do material de professora: com ela a
+  // professora passa a poder pausar e reativar sozinha (teacher/products.js).
+  if (active === true) changes.approved_at = new Date().toISOString();
 
-  await updateTable('products', { id: `eq.${id}` }, payload);
-  return { status: 200, body: {} };
+  // Estado anterior só dos dois campos, para a auditoria (achado B4).
+  const before = await getTableRow('products', {
+    select: 'active,featured',
+    filters: [{ column: 'id', value: id }],
+  });
+  await updateTable(
+    'products',
+    { id: `eq.${id}` },
+    { updated_at: new Date().toISOString(), ...changes },
+  );
+  return { status: 200, body: {}, audit: { before, after: changes } };
 }
 
 async function deleteProduct(rawId) {
   const parsed = parse(uuidId, rawId);
   if (!parsed.ok) return invalid('id é obrigatório');
 
+  let deleted;
   try {
-    await deleteFromTable('products', { id: `eq.${parsed.data}` });
+    deleted = await deleteFromTable('products', { id: `eq.${parsed.data}` });
   } catch (error) {
     // 23503 = foreign_key_violation: `order_items` aponta para o produto. Barrar
     // está CERTO (o histórico de vendas não pode perder o item), mas é escolha
@@ -339,7 +400,9 @@ async function deleteProduct(rawId) {
     }
     throw error;
   }
-  return { status: 200, body: {} };
+  // O DELETE já devolve a linha apagada: é ela o "antes" da auditoria (B4).
+  const before = Array.isArray(deleted) ? deleted[0] || null : null;
+  return { status: 200, body: {}, audit: { before, after: null } };
 }
 
 /**
@@ -381,7 +444,8 @@ module.exports = createAdminResourceHandler({
       return { status: 200, body: { products: await listProducts(null, getSellerScope(req)) } };
     },
     POST: (req) => createProduct(req.body || {}, req),
-    PUT: (req) => onlyOwnProduct(req, req.body?.id, () => updateProduct(req.body || {})),
+    PUT: (req) =>
+      onlyOwnProduct(req, req.body?.id, () => updateProduct(req.body || {}, getSellerScope(req))),
     PATCH: (req) => onlyOwnProduct(req, req.body?.id, () => patchProduct(req.body || {})),
     DELETE: (req) => {
       const id = String(req.query?.id || req.body?.id || '').trim();

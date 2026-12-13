@@ -60,7 +60,10 @@ async function loadServerPricedItems(items) {
   return items.map((item) => {
     const productId = idOf(item);
     const product = productById.get(productId);
-    const available = Boolean(product) && product.active !== false;
+    // Sem preço (menos de 1 centavo) o create-payment recusa o produto (B15):
+    // a cotação o marca como indisponível, como um produto pausado.
+    const available =
+      Boolean(product) && product.active !== false && toCentsOrZero(product.price) >= 1;
     return {
       productId,
       name: product?.name || null,
@@ -143,6 +146,7 @@ module.exports = async function validateCouponHandler(req, res) {
     const audienceState = await validateCouponAudience(coupon, {
       uid: session?.uid,
       email: session?.email,
+      pending: session?.pending === true,
     });
     if (!audienceState.ok) {
       return fail(res, {

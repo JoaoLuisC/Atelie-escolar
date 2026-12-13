@@ -305,8 +305,40 @@ describe('download — uso único do token', () => {
     // Falha de infra (rede/Storage) ≠ token gasto: o rollback é seguro porque
     // só quem VENCEU o claim chega até aqui.
     expect(store.spies.updateTable).toHaveBeenCalledTimes(2);
-    expect(store.spies.updateTable.mock.calls[1][2]).toEqual({ used: false, used_at: null });
+    // A prova de download (M6) também volta: nada foi entregue.
+    expect(store.spies.updateTable.mock.calls[1][2]).toEqual({
+      used: false,
+      used_at: null,
+      first_used_at: null,
+      download_count: 0,
+    });
     expect(store.rows('download_tokens')[0].used).toBe(false);
+    expect(store.rows('download_tokens')[0].download_count).toBe(0);
+  });
+
+  it('cada entrega soma em download_count e guarda o primeiro uso (M6, B34)', async () => {
+    // Link reemitido: o token é novo, mas a linha já tinha 2 downloads e o
+    // primeiro uso. A reemissão não toca nesses campos; a entrega soma.
+    const { handler, store } = arrange({
+      tokens: [tokenRow({ first_used_at: '2026-08-12T10:10:00.000Z', download_count: 2 })],
+    });
+
+    await handler(downloadRequest(), createMockRes());
+
+    const [linha] = store.rows('download_tokens');
+    expect(linha.used).toBe(true);
+    expect(linha.download_count).toBe(3);
+    expect(linha.first_used_at).toBe('2026-08-12T10:10:00.000Z');
+  });
+
+  it('o primeiro download carimba first_used_at', async () => {
+    const { handler, store } = arrange();
+
+    await handler(downloadRequest(), createMockRes());
+
+    const [linha] = store.rows('download_tokens');
+    expect(linha.download_count).toBe(1);
+    expect(linha.first_used_at).toBe(linha.used_at);
   });
 
   it('aplica os headers de privacidade também nas respostas de erro', async () => {

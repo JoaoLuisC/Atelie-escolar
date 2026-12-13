@@ -15,6 +15,12 @@ const {
   serviceRoleHelpers: { listTableRows },
 } = require('../../lib/supabase');
 const { getSellerScope, scopeOrderRows } = require('../../lib/seller-scope');
+const {
+  addMonthsToKey,
+  monthsBetweenKeys,
+  startOfZonedMonth,
+  zonedMonthKey,
+} = require('../../lib/timezone');
 
 /**
  * GET /api/admin-cohort?months=12
@@ -42,15 +48,8 @@ const { getSellerScope, scopeOrderRows } = require('../../lib/seller-scope');
 // o painel seguia mostrando o relatório velho depois de uma escrita e até
 // depois do logout (ADM-01). Cada abertura da aba recalcula.
 
-function monthKey(date) {
-  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
-}
-
-function monthsBetween(start, end) {
-  return (
-    (end.getUTCFullYear() - start.getUTCFullYear()) * 12 + (end.getUTCMonth() - start.getUTCMonth())
-  );
-}
+// Mês da compra no horário de Brasília (M28): em UTC, uma compra de 31/01 às
+// 22:00 caía na coorte de fevereiro.
 
 module.exports = async function adminCohortHandler(req, res) {
   setAdminCorsHeaders(req, res);
@@ -72,9 +71,7 @@ module.exports = async function adminCohortHandler(req, res) {
     // reais). Aproximar mês=30 dias encurtava a janela e subcontava as coortes
     // mais antigas. +1 mês de folga para cobrir a coorte de borda.
     const nowDate = new Date();
-    const since = new Date(
-      Date.UTC(nowDate.getUTCFullYear(), nowDate.getUTCMonth() - (months + 1), 1),
-    );
+    const since = startOfZonedMonth(nowDate, -(months + 1));
 
     // Professora: só pedidos com material dela, no valor da parte dela.
     const { orders } = await scopeOrderRows(
@@ -110,7 +107,7 @@ module.exports = async function adminCohortHandler(req, res) {
       if (!email) continue;
       const dt = new Date(order.completed_at);
       if (Number.isNaN(dt.getTime())) continue;
-      const key = monthKey(dt);
+      const key = zonedMonthKey(dt);
 
       const entry = customerData.get(email) || {
         firstMonth: key,
@@ -138,11 +135,9 @@ module.exports = async function adminCohortHandler(req, res) {
     const cohortMonths = [...cohortMembers.keys()].sort();
 
     // Build matriz
-    const now = new Date();
+    const currentMonth = zonedMonthKey(new Date());
     const cohorts = cohortMonths.map((cohortKey) => {
-      const [year, month] = cohortKey.split('-').map(Number);
-      const cohortDate = new Date(Date.UTC(year, month - 1, 1));
-      const monthsSinceCohort = monthsBetween(cohortDate, now);
+      const monthsSinceCohort = monthsBetweenKeys(cohortKey, currentMonth);
       const members = cohortMembers.get(cohortKey);
       const cohortSize = members.length;
 
@@ -150,8 +145,7 @@ module.exports = async function adminCohortHandler(req, res) {
       const maxOffset = Math.min(months - 1, monthsSinceCohort);
       const retention = [];
       for (let offset = 0; offset <= maxOffset; offset += 1) {
-        const targetDate = new Date(Date.UTC(year, month - 1 + offset, 1));
-        const targetKey = monthKey(targetDate);
+        const targetKey = addMonthsToKey(cohortKey, offset);
         const activeCount = members.filter((m) => m.activeMonths.has(targetKey)).length;
         retention.push({
           offset,

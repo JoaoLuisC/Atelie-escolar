@@ -114,6 +114,47 @@ describe('CouponWizard · público do cupom', () => {
   });
 });
 
+describe('CouponWizard · código e datas', () => {
+  beforeEach(() => pushToast.mockClear());
+
+  it('o código tem o mesmo teto do servidor (B14)', () => {
+    renderWizard();
+    expect(screen.getByLabelText('Código *')).toHaveAttribute('maxLength', '40');
+  });
+
+  it('início depois do fim não envia e avisa (B22)', () => {
+    const onSubmit = renderWizard();
+    fireEvent.change(screen.getByLabelText('Válido a partir de'), {
+      target: { value: '2026-12-20' },
+    });
+    fireEvent.change(screen.getByLabelText('Válido até'), { target: { value: '2026-12-10' } });
+
+    salvar();
+
+    expect(pushToast).toHaveBeenCalledWith(
+      'A data de início precisa ser igual ou anterior à data de fim.',
+      'error',
+    );
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it('início e fim no mesmo dia valem (o dia inteiro)', async () => {
+    const onSubmit = renderWizard();
+    fireEvent.change(screen.getByLabelText('Válido a partir de'), {
+      target: { value: '2026-12-20' },
+    });
+    fireEvent.change(screen.getByLabelText('Válido até'), { target: { value: '2026-12-20' } });
+
+    salvar();
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({
+      validFrom: '2026-12-20T03:00:00.000Z',
+      validUntil: '2026-12-21T02:59:59.999Z',
+    });
+  });
+});
+
 describe('helpers de público', () => {
   it('maxUsesPerCustomerFor segue a regra de cada público', () => {
     expect(maxUsesPerCustomerFor({ audience: 'new_customers', maxUsesPerCustomer: '7' })).toBe(1);

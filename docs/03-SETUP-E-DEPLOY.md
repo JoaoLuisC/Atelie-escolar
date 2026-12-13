@@ -131,7 +131,8 @@ falha** em vez de quebrar no primeiro cliente. Em dev o script só avisa (use `-
 | `SMTP_HOST`                 | produção           | `smtp.resend.com`                                                           |
 | `SMTP_USER`                 | produção           | `resend`                                                                    |
 | `SMTP_PASS`                 | produção           | API key do Resend (`re_…`)                                                  |
-| `CORS_ORIGINS`              | produção           | origens do site separadas por vírgula; sem ela o Express não sobe           |
+| `SMTP_FROM`                 | produção           | remetente com `@`, num domínio verificado; sem ela o Resend recusa tudo     |
+| `CORS_ORIGINS`              | preview e produção | origens do site separadas por vírgula; sem ela o Express não sobe           |
 
 Também bloqueia: valor de exemplo (`seu_`, `your_`, `change-me`, `xxxxxxxx`…) e deploy de produção
 da Vercel com `APP_ENV` diferente de `production`.
@@ -156,7 +157,6 @@ Em dev, deixe `CORS_ORIGINS` vazio: qualquer `localhost:<porta>` é aceito.
 | Variável                                             | Efeito                                                                                                             |
 | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | `APP_ENV`                                            | `development` · `test` · `preview` · `production`. Decide o fail-closed dos segredos                               |
-| `SMTP_FROM`                                          | Remetente, num domínio verificado no Resend. Sem ela cai em `SMTP_USER`                                            |
 | `SMTP_PORT`                                          | `465` para o Resend (TLS direto). Default do código: 587                                                           |
 | `VITE_GA4_ID`                                        | GA4 (`G-…`). Vazio não carrega o script                                                                            |
 | `VITE_META_PIXEL_ID`                                 | Meta Pixel. Vazio não carrega. Os dois só disparam depois do aceite no banner de cookies                           |
@@ -183,6 +183,7 @@ teste por rede.
 | `ABANDONED_CART_SECOND_HOURS`      | 24                              | idem                                   |
 | `REACTIVATION_DAYS_MIN` / `_MAX`   | 90 / 180                        | idem                                   |
 | `REACTIVATION_COUPON_CODE` / `PCT` | `VOLTEI15` / 15                 | idem (o cupom precisa existir)         |
+| `MARKETING_DAILY_EMAIL_BUDGET`     | 60                              | idem (teto de marketing por 24h)       |
 | `EMAIL_SEND_CONCURRENCY`           | 5                               | idem                                   |
 | `SMTP_MAX_CONNECTIONS`             | 3                               | `lib/email-sender.js`                  |
 | `VIP_LTV_THRESHOLD`                | 300 (R$)                        | `lib/customer-segmentation.js`         |
@@ -416,16 +417,21 @@ Todo push na `main` (ou disparo manual) roda `.github/workflows/release-producti
 (`concurrency: production-release`):
 
 1. **validate** — `npm ci` + `npm run check`.
-2. **migrate_and_deploy** (environment `production`):
-   - `supabase db push --remote="$SUPABASE_DB_URL" --yes` pelo session pooler (o runner do GitHub
-     não tem IPv6), com o CLI numa **versão fixa** (`supabase/setup-cli` `version: 3.0.0`): em
-     02/11/2026 o `latest` virou 3.0.0 e três releases falharam na leitura do `config.toml` (a
-     seção `[inbucket]` virou `[local_smtp]`). Antes de subir a versão, teste com
-     `npx supabase@<versão> db push --dry-run --remote=<url de um banco local>`.
-     **Migration nova vai para produção no mesmo push**: revise o SQL antes do merge.
-   - `vercel pull --environment=production` → `vercel build --prod` → `vercel deploy --prebuilt --prod`.
+2. **migrate_and_deploy** (environment `production`), nesta ordem:
+   - `supabase db push --dry-run` (só lista as migrations pendentes) →
+     `vercel pull --environment=production` → `vercel build --prod` (roda o check:env estrito) →
+     `supabase db push --remote="$SUPABASE_DB_URL" --yes` → `vercel deploy --prebuilt --prod`. O
+     banco só muda depois que o build passou: um build que falha não deixa produção com código
+     antigo sobre schema novo.
+   - O `db push` vai pelo session pooler (o runner do GitHub não tem IPv6).
+   - Os dois CLIs têm **versão fixa**. Supabase `3.0.0` (`supabase/setup-cli`): em 02/11/2026 o
+     `latest` virou 3.0.0 e três releases falharam na leitura do `config.toml` (a seção
+     `[inbucket]` virou `[local_smtp]`); antes de subir, teste com
+     `npx supabase@<versão> db push --dry-run --remote=<url de um banco local>`. Vercel `68.10.0`,
+     a última que roda no Node 20 do job (a 69.x exige Node 22).
+   - **Migration nova vai para produção no mesmo push**: revise o SQL antes do merge.
 
-A integração direta GitHub → Vercel está desligada: o deploy só sai depois da migration. A
+A integração direta GitHub → Vercel está desligada: o deploy só sai depois do build e da migration. A
 `/api/*` é reescrita para `api/index?__path=…` no `vercel.json`, que também define os headers de
 segurança (CSP, HSTS) e o `no-store` de `/admin`.
 
@@ -515,7 +521,7 @@ Logs da API: Vercel → Logs, função `api/index`, filtrando pelo caminho (`/ap
 | Checkout não cria a preferência                       | Logs de `/api/create-payment`. Token `TEST-` em produção, item com preço inválido ou falha ao gravar `orders`                                                                                         |
 | Webhook falhando no histórico do MP                   | 401: `WEBHOOK_SECRET` diferente do painel. 404: URL errada. 500: ver logs de `/api/webhook`                                                                                                           |
 | Cliente pagou e `/downloads` está vazio               | Painel → Pedidos: conferir `payment_status` e `download_tokens`. Se o MP diz pago e o banco não, `POST /api/verify-payment` com `{ orderId, email }` reconcilia. Link direto: `/downloads?order=<id>` |
-| E-mail não chega                                      | Resend → Activity (bounce, SPF/DKIM). Domínio verificado? `SMTP_FROM` nele? Cota do plano? Logs de `/api/send-confirmation-email`                                                                     |
+| E-mail não chega                                      | Resend → Activity (bounce, SPF/DKIM). Domínio verificado? `SMTP_FROM` nele? Cota do plano? Logs de `/api/webhook` e `/api/verify-payment`                                                             |
 | Reset de senha não chega                              | SMTP custom no Supabase Auth (§3.5) e redirect na allow list (§3.4)                                                                                                                                   |
 | Link de redefinir senha cai numa página errada        | Template de recuperação de `supabase/templates/recovery.html` não foi colado no Dashboard (§3.6)                                                                                                      |
 | Download dá 500 `DOWNLOAD_UNAVAILABLE`                | `download_url` fora de `product_files` (ex.: em `product_images`/`product_videos`, agora recusado). Reenviar o arquivo pelo painel; o token não foi gasto                                             |

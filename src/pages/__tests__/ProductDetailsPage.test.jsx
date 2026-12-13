@@ -160,4 +160,26 @@ describe('ProductDetailsPage', () => {
       'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ',
     );
   });
+
+  it('vídeo que não carrega vira aviso em vez de player vazio (M29)', async () => {
+    const VIDEO = 'https://abc.supabase.co/storage/v1/object/public/product_videos/aula.mp4';
+    fetchProductByIdentifier.mockResolvedValue({
+      id: 'p1',
+      slug: 'kit',
+      name: 'Kit Volta às Aulas',
+      price: 64.9,
+      images: ['https://cdn.test/a.webp'],
+      videos: [VIDEO],
+    });
+    renderEm('/produtos/kit');
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Ver vídeo 2 de 2' }));
+    const player = document.querySelector('video');
+    expect(player).toHaveAttribute('src', VIDEO);
+
+    fireEvent.error(player);
+
+    expect(document.querySelector('video')).toBeNull();
+    expect(screen.getByRole('status')).toHaveTextContent('Não foi possível carregar este vídeo');
+  });
 });

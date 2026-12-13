@@ -22,7 +22,7 @@
 
 const { z } = require('zod');
 
-const { cleanText, uuid } = require('./common.schemas');
+const { COUPON_CODE_MAX_LENGTH, cleanText, uuid } = require('./common.schemas');
 
 // ── Primitivos de identificador ──────────────────────────────────────
 
@@ -105,17 +105,20 @@ const categoryUpdateSchema = z.object({
 
 // ── Cupons ───────────────────────────────────────────────────────────
 
+// O teto é o do checkout (B14): acima dele o código é recusado, não cortado.
 const couponCode = z
   .unknown()
   .transform((value) =>
     String(value ?? '')
       .trim()
       .toUpperCase()
-      .replaceAll(/\s+/g, '')
-      .slice(0, 64),
+      .replaceAll(/\s+/g, ''),
   )
   .refine((value) => value.length > 0, { error: 'Código do cupom é obrigatório.' })
   .refine((value) => value.length >= 3, { error: 'Código deve ter ao menos 3 caracteres.' })
+  .refine((value) => value.length <= COUPON_CODE_MAX_LENGTH, {
+    error: `Código pode ter até ${COUPON_CODE_MAX_LENGTH} caracteres.`,
+  })
   .refine((value) => /^[A-Z0-9._-]+$/.test(value), {
     error: 'Código só pode ter letras, números, ponto, hífen e underscore.',
   });
@@ -220,7 +223,20 @@ const couponCreateSchema = z
   .refine((data) => data.audience !== 'purchase_milestone' || Number(data.purchasesRequired) >= 1, {
     error: 'Informe quantas compras liberam a recompensa.',
     path: ['purchasesRequired'],
-  });
+  })
+  // Datas invertidas davam "Cupom criado." e um cupom que nenhuma cliente
+  // conseguia usar (B22). Vale para o POST e para o PUT (que funde o corpo com
+  // o cupom gravado antes de validar).
+  .refine(
+    (data) =>
+      !data.validFrom ||
+      !data.validUntil ||
+      Date.parse(data.validFrom) <= Date.parse(data.validUntil),
+    {
+      error: 'A data de início precisa ser igual ou anterior à data de fim.',
+      path: ['validUntil'],
+    },
+  );
 
 // ── Produtos ─────────────────────────────────────────────────────────
 
@@ -231,6 +247,18 @@ const productCreateSchema = z.object({
     .refine((value) => value.length > 0, { error: 'name e price válidos são obrigatórios' }),
   price: money.refine((value) => value > 0, { error: 'name e price válidos são obrigatórios' }),
 });
+
+/**
+ * PUT de produto (B15 da revisão de 12/12/2026): as MESMAS regras do POST para
+ * nome e preço. Antes só o `id` era conferido, e `{ id, price: 0 }` (ou nome
+ * em branco) era gravado com o produto à venda.
+ *
+ * O PUT é parcial (o que não vem no corpo é herdado do produto gravado), então
+ * o handler valida o produto JÁ FUNDIDO, como vai ser salvo — e não o corpo
+ * isolado. Assim também um produto antigo gravado com preço 0 não é salvo de
+ * novo sem correção.
+ */
+const productUpdateSchema = productCreateSchema.extend({ id: uuidId });
 
 /**
  * PATCH de produto: só `active` e `featured`, e ao menos um dos dois.
@@ -402,6 +430,7 @@ module.exports = {
   normalizeSlug,
   productCreateSchema,
   productPatchSchema,
+  productUpdateSchema,
   refundRequestUpdateSchema,
   slug,
   socialPublishSchema,

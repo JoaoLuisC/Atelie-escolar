@@ -29,8 +29,9 @@
 --   correspondente daqui — é melhor este arquivo cobrir menos do que
 --   cobrir errado.
 --
--- Estado espelhado: pós-migration 20260812000000_security_hardening_wave1
---   (última migration que mexeu em policy/grant). Consolidado com
+-- Estado espelhado: pós-migration 20261104000000_review_hardening (remoção
+--   de profiles_own_update + revoke de UPDATE em profiles), sobre a
+--   20260812000000_security_hardening_wave1. Consolidado com
 --   20260702000000_phase6_db_rls_hardening (baseline RLS + RLS-01/02/04/05),
 --   20260524000000_phase0_analytics e 20260526000000_phase2_conversion
 --   (policies públicas que foram REMOVIDAS depois — aqui só constam os
@@ -119,12 +120,12 @@ create policy profiles_own_read
   to authenticated
   using (id = auth.uid());
 
+-- profiles_own_update foi REMOVIDA pela 20261104000000_review_hardening (o
+-- nome é salvo por /api/me-profile com a service role; a policy só deixava
+-- gravar display_name sem limite pelo PostgREST). Recriá-la aqui contrariava a
+-- migration (B33 da revisão de 12/12). Fica só o drop + revoke, como lá.
 drop policy if exists profiles_own_update on public.profiles;
-create policy profiles_own_update
-  on public.profiles for update
-  to authenticated
-  using (id = auth.uid())
-  with check (id = auth.uid());
+revoke update on public.profiles from authenticated;
 
 -- RLS-01: RLS não filtra COLUNAS. Sem a trava abaixo, o dono do perfil
 -- poderia gravar profiles.role='ADMIN' (escalonamento). O trigger (invoker)
@@ -171,10 +172,14 @@ update public.orders
 -- Backfill ANTES de trocar a policy: vincula pedido de convidado ao usuário
 -- que depois criou conta com o mesmo e-mail. Sem isso, ancorar em customer_id
 -- faz o comprador legítimo perder o histórico. Idempotente (só toca NULL).
+-- Só conta com e-mail CONFIRMADO, a mesma regra da adoção em
+-- handlers/customer-orders.js: sem isso, quem registrou o e-mail da vítima sem
+-- confirmar herdava os pedidos dela ao rodar este script (B33).
 update public.orders o
    set customer_id = u.id
   from auth.users u
  where o.customer_id is null
+   and u.email_confirmed_at is not null
    and lower(o.customer_email) = lower(u.email);
 
 drop policy if exists orders_own_read on public.orders;

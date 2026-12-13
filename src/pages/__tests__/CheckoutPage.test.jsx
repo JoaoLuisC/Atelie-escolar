@@ -1,7 +1,79 @@
 import { MemoryRouter } from 'react-router-dom';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { CheckoutPage } from '../CheckoutPage';
 import { ROUTES } from '../../constants/routes';
+
+const realSetTimeout = globalThis.setTimeout;
+
+/**
+ * O polling agenda cada consulta com `setTimeout(poll, …)` DEPOIS de a anterior
+ * responder (B18). Aqui os tiques do polling vão para uma fila e o teste decide
+ * quando cada um roda; os demais timers (debounce, timeout do apiRequest)
+ * seguem reais.
+ */
+function capturarPolling() {
+  const fila = [];
+  vi.spyOn(globalThis, 'setTimeout').mockImplementation((callback, ms, ...args) => {
+    if (callback?.name === 'poll') {
+      fila.push({ callback, ms });
+      return 900000 + fila.length;
+    }
+    return realSetTimeout(callback, ms, ...args);
+  });
+  return {
+    get pendentes() {
+      return fila.length;
+    },
+    get ultimoAtraso() {
+      return fila.at(-1)?.ms;
+    },
+    /** Roda o próximo tique e espera a consulta terminar. */
+    async tique() {
+      const proximo = fila.shift();
+      if (!proximo) throw new Error('nenhum tique do polling agendado');
+      await act(async () => {
+        await proximo.callback();
+      });
+    },
+    /** Dispara o próximo tique sem esperar (consulta fica em voo). */
+    disparar() {
+      const proximo = fila.shift();
+      if (!proximo) throw new Error('nenhum tique do polling agendado');
+      return proximo.callback();
+    },
+  };
+}
+
+/** Promessa controlada pelo teste. */
+function adiada() {
+  let resolve;
+  const promise = new Promise((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+function jsonOk(body) {
+  return Promise.resolve({ ok: true, status: 200, json: async () => body });
+}
+
+/** Mock de fetch por URL; `verify` decide a resposta de cada consulta. */
+function mockApi({ orderId = 'ORD-1', verify, create } = {}) {
+  globalThis.fetch.mockImplementation((url, init) => {
+    const u = String(url);
+    if (u.includes('/create-payment')) {
+      return create
+        ? create(init)
+        : jsonOk({ success: true, orderId, initPoint: 'https://mp.test/pagar' });
+    }
+    if (u.includes('/verify-payment')) return verify(init);
+    return jsonOk({ success: true });
+  });
+}
+
+async function esperarPedido(polling) {
+  await waitFor(() => expect(polling.pendentes).toBe(1));
+}
 
 // Só o `useNavigate` é substituído: o MemoryRouter continua real.
 const navigateMock = vi.fn();
@@ -39,9 +111,12 @@ vi.mock('../../hooks/useCart', () => ({
   useCart: () => cartState,
 }));
 
+// `pushToast` ESTÁVEL, como o do ToastProvider real: um `vi.fn()` novo a cada
+// render mudaria a dependência do efeito do polling e o reiniciaria.
+const pushToastMock = vi.fn();
 vi.mock('../../hooks/useToast', () => ({
   useToast: () => ({
-    pushToast: vi.fn(),
+    pushToast: pushToastMock,
   }),
 }));
 
@@ -67,6 +142,8 @@ describe('CheckoutPage', () => {
   beforeEach(() => {
     resetMockState();
     navigateMock.mockClear();
+    pushToastMock.mockClear();
+    localStorage.clear();
     globalThis.fetch = vi.fn();
     globalThis.open = vi.fn();
   });
@@ -86,110 +163,233 @@ describe('CheckoutPage', () => {
     expect(screen.getByText('Comprando como')).toBeInTheDocument();
   });
 
-  it('mostra mensagem quando pagamento e recusado', async () => {
-    vi.spyOn(globalThis, 'setInterval').mockImplementation((callback) => {
-      Promise.resolve().then(() => callback());
-      return 1;
-    });
-    vi.spyOn(globalThis, 'clearInterval').mockImplementation(() => {});
-
-    // Roteia por URL (não por ordem): o efeito de carrinho abandonado pode
-    // disparar um fetch extra a qualquer momento e não deve "roubar" a resposta
-    // do create-payment/verify-payment.
-    globalThis.fetch.mockImplementation((url) => {
-      const u = String(url);
-      if (u.includes('/create-payment')) {
-        return Promise.resolve({
-          ok: true,
-          json: async () => ({
-            success: true,
-            orderId: 'ORD-1',
-            initPoint: 'https://sandbox.mercadopago.com/pagar',
-          }),
-        });
-      }
-      if (u.includes('/verify-payment')) {
-        return Promise.resolve({
-          ok: true,
-          json: async () => ({ success: true, order: { paymentStatus: 'rejected' } }),
-        });
-      }
-      return Promise.resolve({ ok: true, json: async () => ({ success: true }) });
+  it('recusa não é final: polling e link continuam, e a aprovação depois ainda leva aos downloads (M32)', async () => {
+    const polling = capturarPolling();
+    const respostas = ['rejected', 'rejected', 'approved'];
+    mockApi({
+      orderId: 'ORD-1',
+      verify: () => jsonOk({ success: true, order: { paymentStatus: respostas.shift() } }),
     });
 
-    render(
-      <MemoryRouter>
-        <CheckoutPage />
-      </MemoryRouter>,
-    );
-
+    renderAt();
     payNow();
+    await esperarPedido(polling);
 
-    await waitFor(() => {
-      expect(screen.getByText(/Não conseguimos confirmar este pagamento/i)).toBeInTheDocument();
-    });
+    await polling.tique();
+    expect(
+      screen.getByText(/Tente outro cartão ou Pix na aba do Mercado Pago — confirmamos aqui/),
+    ).toBeInTheDocument();
+    // O link da mesma cobrança continua, e a saída é explícita.
+    expect(screen.getByRole('link', { name: /Abrir pagamento/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Começar novo pedido/ })).toBeInTheDocument();
+    expect(polling.pendentes).toBe(1);
+
+    // Segunda recusa: o aviso não se repete.
+    await polling.tique();
+    expect(pushToastMock).toHaveBeenCalledTimes(2); // "Pagamento gerado" + 1 aviso de recusa
+
+    // Ela pagou com outro cartão na aba do MP.
+    await polling.tique();
+    expect(navigateMock).toHaveBeenCalledWith(`${ROUTES.downloads}?order=ORD-1&success=1`);
+    expect(cartState.clearCart).toHaveBeenCalled();
+  });
+
+  it('"Começar novo pedido" encerra a espera e devolve o formulário', async () => {
+    const polling = capturarPolling();
+    mockApi({ verify: () => jsonOk({ success: true, order: { paymentStatus: 'rejected' } }) });
+
+    renderAt();
+    payNow();
+    await esperarPedido(polling);
+    await polling.tique();
+
+    fireEvent.click(screen.getByRole('button', { name: /Começar novo pedido/ }));
+
+    expect(screen.getByRole('button', { name: 'Ir para pagamento' })).toBeEnabled();
+    expect(screen.queryByRole('link', { name: /Abrir pagamento/ })).toBeNull();
   });
 
   it('mostra timeout quando pedido fica pendente por muito tempo', async () => {
-    // O poll usa setInterval; deixar o mock auto-executar o callback e usar
-    // waitFor criava corrida sob carga (os dois compartilham o setInterval
-    // mockado). Aqui expomos a promise do loop e a aguardamos diretamente —
-    // sem waitFor —, tornando o teste determinístico.
-    let pollDone = null;
-    vi.spyOn(globalThis, 'setInterval').mockImplementation((callback) => {
-      pollDone = (async () => {
-        for (let i = 0; i < 152; i += 1) {
-          await callback();
-        }
-      })();
-      return 1;
-    });
-    vi.spyOn(globalThis, 'clearInterval').mockImplementation(() => {});
-
-    // Roteia por URL (não por ordem): o efeito de carrinho abandonado dispara
-    // um fetch extra que não deve "roubar" a resposta do create/verify-payment.
-    globalThis.fetch.mockImplementation((url) => {
-      const u = String(url);
-      if (u.includes('/create-payment')) {
-        return Promise.resolve({
-          ok: true,
-          json: async () => ({
-            success: true,
-            orderId: 'ORD-2',
-            initPoint: 'https://sandbox.mercadopago.com/pagar',
-          }),
-        });
-      }
-      if (u.includes('/verify-payment')) {
-        return Promise.resolve({
-          ok: true,
-          json: async () => ({ success: true, order: { paymentStatus: 'pending' } }),
-        });
-      }
-      return Promise.resolve({ ok: true, json: async () => ({ success: true }) });
+    const polling = capturarPolling();
+    mockApi({
+      orderId: 'ORD-2',
+      verify: () => jsonOk({ success: true, order: { paymentStatus: 'pending' } }),
     });
 
-    render(
-      <MemoryRouter>
-        <CheckoutPage />
-      </MemoryRouter>,
-    );
-
+    renderAt();
     payNow();
+    await esperarPedido(polling);
 
-    // Aguarda o onSubmit resolver e o efeito registrar o intervalo (poll).
-    // Flush por macrotask; sem waitFor para não colidir com o setInterval mock.
-    for (let i = 0; i < 50 && pollDone === null; i += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 0));
+    // 150 consultas e o tique que encerra.
+    for (let i = 0; i < 200 && polling.pendentes > 0; i += 1) {
+      await polling.tique();
     }
-    expect(pollDone).not.toBeNull();
-
-    // Deixa o poll rodar as 152 iterações (até o ramo de timeout) e o React
-    // comitar o último setState.
-    await pollDone;
-    await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(screen.getByText(/Demorou mais do que esperávamos/i)).toBeInTheDocument();
+    expect(polling.pendentes).toBe(0);
+  });
+
+  it('uma consulta por vez: o próximo tique só é agendado quando a anterior responde (B18)', async () => {
+    const polling = capturarPolling();
+    const lenta = adiada();
+    mockApi({ verify: () => lenta.promise });
+
+    renderAt();
+    payNow();
+    await esperarPedido(polling);
+
+    const emVoo = polling.disparar();
+    await act(async () => {
+      await new Promise((resolve) => realSetTimeout(resolve, 0));
+    });
+    // Rede lenta: nada de empilhar outra consulta enquanto esta não volta.
+    expect(polling.pendentes).toBe(0);
+
+    await act(async () => {
+      lenta.resolve({
+        ok: true,
+        status: 200,
+        json: async () => ({ success: true, order: { paymentStatus: 'pending' } }),
+      });
+      await emVoo;
+    });
+    expect(polling.pendentes).toBe(1);
+  });
+
+  it('sair da tela cancela a consulta em voo (B18)', async () => {
+    const polling = capturarPolling();
+    const lenta = adiada();
+    mockApi({ verify: () => lenta.promise });
+
+    const { unmount } = renderAt();
+    payNow();
+    await esperarPedido(polling);
+    polling.disparar();
+    await waitFor(() =>
+      expect(
+        globalThis.fetch.mock.calls.some(([url]) => String(url).includes('/verify-payment')),
+      ).toBe(true),
+    );
+
+    unmount();
+
+    const [, init] = globalThis.fetch.mock.calls.find(([url]) =>
+      String(url).includes('/verify-payment'),
+    );
+    expect(init.signal.aborted).toBe(true);
+    expect(init.cache).toBe('no-store');
+  });
+
+  it('"Cancelar" só aparece depois que o pedido existe (B17)', async () => {
+    const criacao = adiada();
+    mockApi({ create: () => criacao.promise, verify: () => new Promise(() => {}) });
+
+    renderAt();
+    payNow();
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /Processando/ })).toBeInTheDocument(),
+    );
+    expect(screen.queryByRole('button', { name: /Cancelar e tentar de novo/ })).toBeNull();
+
+    await act(async () => {
+      criacao.resolve({
+        ok: true,
+        status: 200,
+        json: async () => ({ success: true, orderId: 'ORD-7', initPoint: 'https://mp.test/p' }),
+      });
+    });
+
+    expect(
+      await screen.findByRole('button', { name: /Cancelar e tentar de novo/ }),
+    ).toBeInTheDocument();
+  });
+
+  it('sair da tela durante a criação do pagamento não abre o Mercado Pago depois (B17)', async () => {
+    const criacao = adiada();
+    mockApi({ create: () => criacao.promise, verify: () => new Promise(() => {}) });
+
+    const { unmount } = renderAt();
+    payNow();
+    await waitFor(() =>
+      expect(
+        globalThis.fetch.mock.calls.some(([url]) => String(url).includes('/create-payment')),
+      ).toBe(true),
+    );
+
+    unmount();
+    const [, init] = globalThis.fetch.mock.calls.find(([url]) =>
+      String(url).includes('/create-payment'),
+    );
+    expect(init.signal.aborted).toBe(true);
+
+    // A resposta chega atrasada mesmo assim (o servidor já tinha criado).
+    await act(async () => {
+      criacao.resolve({
+        ok: true,
+        status: 200,
+        json: async () => ({ success: true, orderId: 'ORD-8', initPoint: 'https://mp.test/p' }),
+      });
+      await new Promise((resolve) => realSetTimeout(resolve, 0));
+    });
+
+    expect(globalThis.open).not.toHaveBeenCalled();
+    expect(localStorage.getItem('lastOrder')).toBeNull();
+  });
+
+  it('sessão do checkout vencida: volta a oferecer o login, com aviso do e-mail (M34)', async () => {
+    authState.setCustomerSession = vi.fn((session) => {
+      authState.customerSession = session;
+    });
+    mockApi({
+      create: () =>
+        Promise.resolve({
+          ok: false,
+          status: 401,
+          json: async () => ({
+            success: false,
+            error: {
+              code: 'CUSTOMER_SESSION_INVALID',
+              message: 'Entre ou crie sua conta antes de finalizar a compra.',
+            },
+          }),
+        }),
+      verify: () => new Promise(() => {}),
+    });
+
+    renderAt();
+    payNow();
+
+    const link = await screen.findByRole('link', { name: /Entrar na conta/ });
+    expect(authState.setCustomerSession).toHaveBeenCalledWith(null);
+    expect(link.getAttribute('href')).toBe(
+      `${ROUTES.login}?mode=login&redirect=${ROUTES.checkout}`,
+    );
+    expect(screen.getByText(/Sua sessão expirou/)).toHaveTextContent(/confirmou o e-mail/);
+    // Os caminhos de entrada voltam a aparecer.
+    expect(screen.queryByText('Comprando como')).toBeNull();
+    expect(screen.getByRole('link', { name: 'Já tenho conta' })).toBeInTheDocument();
+  });
+
+  it('o pedido lembrado fica amarrado à conta que comprou (M37)', async () => {
+    authState.customerSession = { email: 'cliente@teste.com', name: 'Cliente', uid: 'u-1' };
+    const polling = capturarPolling();
+    mockApi({ orderId: 'ORD-3', verify: () => new Promise(() => {}) });
+
+    renderAt();
+    payNow();
+    await esperarPedido(polling);
+
+    expect(JSON.parse(localStorage.getItem('lastOrder'))).toEqual({ orderId: 'ORD-3', uid: 'u-1' });
+    expect(localStorage.getItem('lastOrderId')).toBeNull();
+  });
+
+  it('volta do MP sem ?order= não mostra o pedido de OUTRA conta (M37)', () => {
+    localStorage.setItem('lastOrder', JSON.stringify({ orderId: 'ORD-DELA', uid: 'u-outra' }));
+    authState.customerSession = { email: 'cliente@teste.com', uid: 'u-1' };
+
+    renderAt('/checkout?status=failure');
+
+    expect(screen.getByRole('alert')).not.toHaveTextContent('ORD-DELA');
   });
   it('logado, o e-mail é o da conta e não é editável (LOJA-40)', () => {
     renderAt();
@@ -334,36 +534,51 @@ describe('CheckoutPage', () => {
     expect(link.getAttribute('href')).toContain(ROUTES.termos);
   });
 
-  it('pagamento aprovado leva para a rota de downloads com o pedido', async () => {
-    vi.spyOn(globalThis, 'setInterval').mockImplementation((callback) => {
-      Promise.resolve().then(() => callback());
-      return 1;
-    });
-    vi.spyOn(globalThis, 'clearInterval').mockImplementation(() => {});
-
-    globalThis.fetch.mockImplementation((url) => {
-      const u = String(url);
-      if (u.includes('/create-payment')) {
-        return Promise.resolve({
-          ok: true,
-          json: async () => ({ success: true, orderId: 'ORD-OK', initPoint: 'https://mp/pagar' }),
-        });
-      }
-      if (u.includes('/verify-payment')) {
-        return Promise.resolve({
-          ok: true,
-          json: async () => ({ success: true, order: { paymentStatus: 'approved' } }),
-        });
-      }
-      return Promise.resolve({ ok: true, json: async () => ({ success: true }) });
+  it('pagamento aprovado leva para a rota de downloads com o pedido, uma vez só', async () => {
+    const polling = capturarPolling();
+    mockApi({
+      orderId: 'ORD-OK',
+      verify: () => jsonOk({ success: true, order: { paymentStatus: 'approved' } }),
     });
 
     renderAt();
     payNow();
+    await esperarPedido(polling);
+    await polling.tique();
 
-    await waitFor(() =>
-      expect(navigateMock).toHaveBeenCalledWith(`${ROUTES.downloads}?order=ORD-OK&success=1`),
-    );
+    expect(navigateMock).toHaveBeenCalledTimes(1);
+    expect(navigateMock).toHaveBeenCalledWith(`${ROUTES.downloads}?order=ORD-OK&success=1`);
     expect(cartState.clearCart).toHaveBeenCalled();
+    // Aprovado: nada mais é agendado.
+    expect(polling.pendentes).toBe(0);
+  });
+
+  it('429 desacelera sem encerrar a espera nem gastar a cobrança', async () => {
+    const polling = capturarPolling();
+    const respostas = [
+      Promise.resolve({
+        ok: false,
+        status: 429,
+        headers: { get: () => null },
+        json: async () => ({
+          success: false,
+          error: { code: 'RATE_LIMITED', message: 'Calma.' },
+          retryAfterSeconds: 30,
+        }),
+      }),
+      jsonOk({ success: true, order: { paymentStatus: 'approved' } }),
+    ];
+    mockApi({ verify: () => respostas.shift() });
+
+    renderAt();
+    payNow();
+    await esperarPedido(polling);
+    await polling.tique();
+
+    expect(screen.getByText(/Muita gente confirmando pagamento agora/)).toBeInTheDocument();
+    expect(polling.ultimoAtraso).toBe(30000);
+
+    await polling.tique();
+    expect(navigateMock).toHaveBeenCalledWith(`${ROUTES.downloads}?order=ORD-1&success=1`);
   });
 });

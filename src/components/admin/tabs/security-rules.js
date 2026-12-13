@@ -85,15 +85,25 @@ export function securitySaveProblem({
 }
 
 /**
+ * Segredo TOTP como o servidor grava (coerceTotpSecret em
+ * handlers/admin/settings.js): sem espaços nem hífens, em maiúsculas. Antes o
+ * painel tirava só os espaços, e um segredo colado como `JBSW-Y3DP-…` virava um
+ * QR com hífens, que apps mais rígidos recusam (B26 da revisão de 12/12).
+ */
+export function normalizeTotpSecret(secret) {
+  return String(secret || '')
+    .replaceAll(/[\s-]+/g, '')
+    .toUpperCase();
+}
+
+/**
  * Endereço `otpauth://` que o app autenticador lê pelo QR code (formato do
  * Google Authenticator: emissor no rótulo e no parâmetro `issuer`).
  */
 export function buildOtpAuthUri({ secret, account = 'admin', issuer = 'Ateliê da Escola' }) {
   const label = encodeURIComponent(`${issuer}:${account}`);
   const params = new URLSearchParams({
-    secret: String(secret || '')
-      .replaceAll(/\s+/g, '')
-      .toUpperCase(),
+    secret: normalizeTotpSecret(secret),
     issuer,
     algorithm: 'SHA1',
     digits: '6',

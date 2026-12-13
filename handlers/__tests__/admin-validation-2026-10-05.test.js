@@ -311,4 +311,114 @@ describe('/admin/users · a dona da loja não sai pela aba Usuários', () => {
 
     expect(res.statusCode).toBe(200);
   });
+
+  // B27: id da dona gravado em MAIÚSCULAS fazia a trava não reconhecê-la.
+  it('a trava reconhece a dona mesmo com o id gravado em maiúsculas', async () => {
+    const calls = installFetch([
+      { method: 'GET', path: '/rest/v1/profiles', reply: () => jsonResponse(200, [PERFIL_DONA]) },
+      {
+        method: 'GET',
+        path: '/rest/v1/settings',
+        reply: () => jsonResponse(200, [{ setting_value: { sellerId: USER_ID.toUpperCase() } }]),
+      },
+    ]);
+    const handler = loadFresh('../admin/users.js');
+
+    const res = createRes();
+    await handler(reqAdmin('PUT', { body: { id: USER_ID, role: 'customer' } }), res);
+
+    expect(res.statusCode).toBe(409);
+    expect(res.body.error.message).toMatch(/dona da loja/);
+    expect(calls.some((c) => c.method === 'PATCH')).toBe(false);
+  });
+});
+
+// M24: o ban de ~100 anos vinha antes do DELETE de profiles, que bate no
+// RESTRICT de products.seller_id. Resultado: professora banida, perfil
+// intacto, 500 genérico e nada desfazia o ban.
+describe('/admin/users · professora com produtos', () => {
+  const PERFIL_PROFESSORA = { id: USER_ID, email: 'prof@loja.test', role: 'SELLER' };
+  const comProduto = {
+    method: 'GET',
+    path: '/rest/v1/products',
+    reply: () => jsonResponse(200, [{ id: PRODUTO_ID }]),
+  };
+  const perfil = {
+    method: 'GET',
+    path: '/rest/v1/profiles',
+    reply: () => jsonResponse(200, [PERFIL_PROFESSORA]),
+  };
+
+  it('revogar com produtos devolve 409 ANTES de banir e não apaga nada', async () => {
+    const calls = installFetch([perfil, comProduto]);
+    const handler = loadFresh('../admin/users.js');
+
+    const res = createRes();
+    await handler(reqAdmin('DELETE', { query: { id: USER_ID } }), res);
+
+    expect(res.statusCode).toBe(409);
+    expect(res.body.error.code).toBe('CONFLICT');
+    expect(res.body.error.message).toMatch(/materiais cadastrados/);
+    expect(calls.some((c) => c.path.includes('/auth/v1/admin/users'))).toBe(false);
+    expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
+    const consulta = calls.find((c) => c.path.endsWith('/rest/v1/products'));
+    expect(decodeURIComponent(consulta.search)).toContain(`seller_id=eq.${USER_ID}`);
+  });
+
+  it('se o DELETE do perfil falhar depois do ban, o ban é desfeito', async () => {
+    const calls = installFetch([
+      perfil,
+      {
+        method: 'PUT',
+        path: `/auth/v1/admin/users/${USER_ID}`,
+        reply: () => jsonResponse(200, { id: USER_ID }),
+      },
+      {
+        method: 'DELETE',
+        path: '/rest/v1/profiles',
+        reply: () =>
+          jsonResponse(409, {
+            code: '23503',
+            message: 'update or delete on table "profiles" violates foreign key constraint',
+          }),
+      },
+    ]);
+    const handler = loadFresh('../admin/users.js');
+
+    const res = createRes();
+    await handler(reqAdmin('DELETE', { query: { id: USER_ID } }), res);
+
+    expect(res.statusCode).toBe(409);
+    const bans = calls
+      .filter((c) => c.method === 'PUT' && c.path.includes('/auth/v1/admin/users'))
+      .map((c) => JSON.parse(c.body).ban_duration);
+    expect(bans).toEqual(['876000h', 'none']);
+  });
+
+  it('rebaixar professora com produtos devolve 409 e não grava nada', async () => {
+    const calls = installFetch([perfil, comProduto]);
+    const handler = loadFresh('../admin/users.js');
+
+    const res = createRes();
+    await handler(reqAdmin('PUT', { body: { id: USER_ID, role: 'customer' } }), res);
+
+    expect(res.statusCode).toBe(409);
+    expect(res.body.error.message).toMatch(/materiais cadastrados/);
+    expect(calls.some((c) => c.method === 'PATCH')).toBe(false);
+  });
+
+  it('rebaixar professora sem produtos grava e derruba a sessão de equipe dela', async () => {
+    const calls = installFetch([
+      perfil,
+      { method: 'PATCH', path: '/rest/v1/profiles', reply: () => jsonResponse(200, [{}]) },
+    ]);
+    const handler = loadFresh('../admin/users.js');
+
+    const res = createRes();
+    await handler(reqAdmin('PUT', { body: { id: USER_ID, role: 'customer' } }), res);
+
+    expect(res.statusCode).toBe(200);
+    const bump = calls.find((c) => c.path.endsWith('/rpc/bump_profile_session_version'));
+    expect(JSON.parse(bump.body)).toEqual({ p_user_id: USER_ID });
+  });
 });

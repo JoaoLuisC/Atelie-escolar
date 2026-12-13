@@ -28,7 +28,8 @@ Usa o SDK do Supabase (carregado sob demanda) apenas para:
 - `getSession` depois do callback, para entregar o `access_token` ao BFF, que o confere no
   Supabase e emite o cookie próprio;
 - `resetPasswordForEmail`, troca do código e `updateUser` no reset de senha;
-- `signOut({ scope: 'local' })` para limpar os tokens do `localStorage` depois do OAuth.
+- `signOut({ scope: 'local' })` para limpar os tokens do `sessionStorage` depois do OAuth, da troca
+  de senha e do logout do painel.
 
 Login por e-mail/senha (cliente e staff), cadastro, toda escrita e toda leitura administrativa
 passam pelo BFF com `service_role`. Por quê:
@@ -76,7 +77,7 @@ Projeto-mae/
 │   ├── validate-coupon.js / cross-sell.js / customer-orders.js
 │   ├── refund-request.js / me-profile.js        # devolução e nome do cliente
 │   ├── track-event.js / abandoned-cart.js
-│   ├── subscribe.js / confirm-subscription.js / unsubscribe.js / send-confirmation-email.js
+│   ├── subscribe.js / confirm-subscription.js / unsubscribe.js
 │   ├── me-delete-account.js / me-export-data.js   # LGPD
 │   ├── cron-email-jobs.js       # chamado de hora em hora pelo GitHub Actions
 │   ├── sitemap.xml.js
@@ -240,7 +241,7 @@ Sem contador de rate limit: a assinatura é a guarda.
 
 - **Dona da loja** é a professora apontada em `settings.storeOwner = { sellerId }`, gravada pelo
   admin em `/api/admin/store-owner`. O login consulta `lib/store-owner.js` e assina o resultado no
-  cookie; trocar a dona vale a partir do próximo login.
+  cookie; trocar a dona derruba a sessão das duas, que entram de novo.
 - **Cookie `admin_session`**: HttpOnly, `SameSite=Strict`, `Secure` fora de dev, 8 h, payload
   `{ sub, email, role, userId, storeOwner, iat, exp }` assinado com HMAC-SHA256
   (`ADMIN_SESSION_SECRET`). O 2º fator (TOTP, código por e-mail, PIN de emergência) só se aplica a
@@ -278,7 +279,8 @@ e telas em [06-PAINEIS.md](./06-PAINEIS.md).
 - `cors`: fora de dev/test `CORS_ORIGINS` é obrigatório (sem ele o boot falha); em dev aceita
   qualquer `localhost:*`. Origem recusada não vira erro: segue sem headers e a guarda do handler
   decide.
-- `express.json`/`urlencoded` com limite de 1 MB; `/sitemap.xml` e `/api/sitemap.xml`; depois
+- `express.json` com limite de 1 MB (`urlencoded` só em `/api/unsubscribe`, para o One-Click);
+  `/sitemap.xml` e `/api/sitemap.xml`; depois
   `/api` → `auth.routes` → `api-compat.routes` → `notFoundHandler` (404 JSON).
 
 **`server.js`** (dev, :3000): carrega `.env.{ENV}.local` → `.env.local` (fora de `test`) →
@@ -309,7 +311,7 @@ backend) e `browser` (jsdom, `src/`), com piso de cobertura em `coverage.thresho
 fontes Raleway (display), Poppins (títulos), Roboto (texto).
 
 **Release**: push na `main` roda `.github/workflows/release-production.yml` — `validate`
-(`npm run check`) → `supabase db push` → `vercel build` + `vercel deploy --prebuilt --prod`, sem
+(`npm run check`) → `vercel build` → `supabase db push` → `vercel deploy --prebuilt --prod`, sem
 concorrência entre releases, atrás do environment `production` e só com a variável
 `RELEASE_AUTOMATION_ENABLED=true` no repositório. Passo a passo em
 [03-SETUP-E-DEPLOY.md](./03-SETUP-E-DEPLOY.md).

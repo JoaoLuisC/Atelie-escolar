@@ -308,4 +308,16 @@ describe('api/index.js · o cliente não escolhe o endpoint', () => {
     expect(res.body?.success).toBe(false);
     expect(chamadas).toEqual([]);
   });
+
+  it('/api/send-confirmation-email não existe mais (M7 da revisão de 12/12/2026)', async () => {
+    // Público, sem prova de posse: com um order_code, qualquer um disparava o
+    // e-mail "pagamento confirmado" de um pedido PENDENTE. Nenhuma tela o
+    // chamava; a confirmação sai do webhook e do verify-payment.
+    const res = await request('POST', applyVercelRewrite('/api/send-confirmation-email'), {
+      body: { orderId: 'ORD-1', customerEmail: 'a@b.com' },
+    });
+
+    expect(res.status).toBe(404);
+    expect(chamadas).toEqual([]);
+  });
 });

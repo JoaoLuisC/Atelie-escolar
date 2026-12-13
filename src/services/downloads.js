@@ -27,6 +27,8 @@ export async function fetchOrderStatus({ orderId, email, signal } = {}) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ orderId, email }),
+    // Tokens de download na resposta: nunca no cache do navegador (B3).
+    cache: 'no-store',
     signal,
   });
 }
@@ -43,6 +45,9 @@ export async function fetchOrderStatus({ orderId, email, signal } = {}) {
 export async function fetchMyOrders({ signal } = {}) {
   const { response, data } = await apiRequest('/customer-orders', {
     credentials: 'include',
+    // A lista leva os tokens de download: num computador compartilhado, o
+    // JSON não pode ficar no cache de disco do navegador (B3).
+    cache: 'no-store',
     signal,
   });
 

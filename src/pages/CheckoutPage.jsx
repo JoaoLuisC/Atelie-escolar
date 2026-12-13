@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { GoogleLogo } from '../components/GoogleLogo';
@@ -15,12 +15,15 @@ import { formatPrice } from '../utils/currency';
 import { cartSignatureOf } from '../utils/cart-storage';
 import { buildCartPayload, getAttributionPayload, trackEvent } from '../utils/analytics';
 import { getSessionId } from '../utils/attribution';
+import { readLastOrder, rememberLastOrder } from '../utils/last-order';
 import { ROUTES } from '../constants/routes';
+import { ERROR_CODES } from '../constants/error-codes';
 import { isStrongPassword } from '../constants/password-policy';
 
 // Debounce da captura de carrinho abandonado ao digitar o e-mail.
 const ABANDONED_CART_DEBOUNCE_MS = 1500;
-// Polling de confirmação do pagamento: 150 tentativas × 4s ≈ 10 minutos.
+// Polling de confirmação do pagamento: 150 tentativas, 4s entre o FIM de uma
+// consulta e o início da próxima (≈ 10 minutos ou um pouco mais).
 const PAYMENT_POLL_INTERVAL_MS = 4000;
 const PAYMENT_POLL_MAX_ATTEMPTS = 150;
 // Backoff ao receber 429. Num IP compartilhado — escola, lan house, CGNAT de
@@ -84,7 +87,7 @@ function readPaymentReturn(search) {
 export function CheckoutPage() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { customerSession, loginCustomerGoogle, registerCustomer } = useAuth();
+  const { customerSession, loginCustomerGoogle, registerCustomer, setCustomerSession } = useAuth();
   const {
     cart,
     total,
@@ -112,6 +115,16 @@ export function CheckoutPage() {
   // link visível "Abrir pagamento" (fallback quando o popup é bloqueado no
   // iOS/Safari e o window.open não abre).
   const [paymentUrl, setPaymentUrl] = useState('');
+  // Uma tentativa foi recusada, mas a preferência continua aberta no Mercado
+  // Pago: a cliente pode pagar com outro cartão ou Pix na mesma aba (M32).
+  const [paymentFailed, setPaymentFailed] = useState(false);
+  // A sessão provisória do checkout venceu (M34): a tela volta a oferecer login.
+  const [sessionExpired, setSessionExpired] = useState(false);
+  // Cada envio ganha um número (B17). Resposta de uma tentativa que não é mais
+  // a atual — a tela saiu, ou outro envio começou — é descartada, e nunca
+  // reabre o Mercado Pago.
+  const attemptRef = useRef(0);
+  const createControllerRef = useRef(null);
   const {
     formState: { errors },
     handleSubmit,
@@ -205,44 +218,45 @@ export function CheckoutPage() {
   useEffect(() => {
     if (!pendingOrderId) return undefined;
 
-    let cancelled = false;
+    // Uma consulta por vez (B18): o próximo tique só é agendado DEPOIS de a
+    // consulta atual responder. Com o antigo `setInterval` de 4s e um `await`
+    // dentro, uma rede lenta (3G, cold start) empilhava consultas, e duas
+    // aprovações próximas duplicavam o toast e a navegação. O AbortController
+    // cancela a consulta em voo ao sair da tela ou trocar de pedido.
+    const controller = new AbortController();
+    const { signal } = controller;
+    let timer = null;
     let attempts = 0;
-    // Tiques a PULAR por conta de um 429 (o agendador continua sendo o mesmo
-    // setInterval de 4s — desacelerar é pular tiques, não reagendar).
-    let cooldownTicks = 0;
     // Piso do backoff, que sobe a cada 429 consecutivo e volta ao mínimo na
     // primeira resposta boa.
     let backoffFloorMs = PAYMENT_POLL_BACKOFF_MIN_MS;
+    // A recusa já foi anunciada? O aviso (e o toast) sai uma vez, não a cada 4s.
+    let failureShown = false;
     const maxAttempts = PAYMENT_POLL_MAX_ATTEMPTS;
 
-    const interval = setInterval(async () => {
-      if (cancelled) return;
+    const schedule = (delayMs) => {
+      if (!signal.aborted) timer = setTimeout(poll, delayMs);
+    };
 
-      // Em backoff: não consulta a API e não gasta tentativa. O efeito é
-      // esticar o relógio do polling (150 tentativas passam a cobrir bem mais
-      // que 10min) em vez de encerrar a espera.
-      if (cooldownTicks > 0) {
-        cooldownTicks -= 1;
-        return;
-      }
-
+    async function poll() {
+      timer = null;
+      if (signal.aborted) return;
       attempts += 1;
 
       if (attempts > maxAttempts) {
-        clearInterval(interval);
-        if (!cancelled) {
-          setProcessing(false);
-          setPendingOrderId('');
-          setPendingOrderEmail('');
-          setPaymentUrl('');
-          setStatusTone('info');
-          setStatus(
-            'Demorou mais do que esperávamos para confirmar. Você pode acompanhar a qualquer momento em Meus produtos — ninguém perde o pedido.',
-          );
-        }
+        setProcessing(false);
+        setPendingOrderId('');
+        setPendingOrderEmail('');
+        setPaymentUrl('');
+        setPaymentFailed(false);
+        setStatusTone('info');
+        setStatus(
+          'Demorou mais do que esperávamos para confirmar. Você pode acompanhar a qualquer momento em Meus produtos — ninguém perde o pedido.',
+        );
         return;
       }
 
+      let nextDelayMs = PAYMENT_POLL_INTERVAL_MS;
       try {
         // A `response` vem junto do corpo de propósito: este laço precisa
         // distinguir 429 — que é o servidor pedindo ritmo, não falha — para
@@ -250,78 +264,113 @@ export function CheckoutPage() {
         const { response, data: verifyData } = await verifyPayment({
           orderId: pendingOrderId,
           email: pendingOrderEmail,
+          signal,
         });
-        if (cancelled) return;
+        if (signal.aborted) return;
 
         // 429 NÃO é erro nem resposta final: é o servidor pedindo ritmo. Nada
         // de limpar pendingOrderId nem de mostrar falha — o pedido segue vivo
-        // e o pagamento pode ser aprovado no próximo tique. Sem este ramo, o
-        // 429 caía no caminho de "resposta sem order" e a tela quebrava.
+        // e o pagamento pode ser aprovado na próxima consulta. A espera do
+        // backoff não gasta tentativa: estica o relógio do polling em vez de
+        // encerrar a espera.
         if (response?.status === 429) {
-          const waitMs = readRetryAfterMs(response, verifyData, {
+          nextDelayMs = readRetryAfterMs(response, verifyData, {
             minMs: backoffFloorMs,
             maxMs: PAYMENT_POLL_BACKOFF_MAX_MS,
           });
-          cooldownTicks = Math.ceil(waitMs / PAYMENT_POLL_INTERVAL_MS);
           backoffFloorMs = Math.min(backoffFloorMs * 2, PAYMENT_POLL_BACKOFF_MAX_MS);
-          setStatusTone('info');
-          setStatus(
-            'Muita gente confirmando pagamento agora. Continuamos verificando o seu — só um pouco mais devagar. Pode deixar esta tela aberta.',
-          );
-          return;
-        }
+          if (!failureShown) {
+            setStatusTone('info');
+            setStatus(
+              'Muita gente confirmando pagamento agora. Continuamos verificando o seu — só um pouco mais devagar. Pode deixar esta tela aberta.',
+            );
+          }
+        } else {
+          // Resposta boa: desfaz a escada do backoff.
+          backoffFloorMs = PAYMENT_POLL_BACKOFF_MIN_MS;
+          const paymentStatus = verifyData?.order?.paymentStatus;
 
-        // Resposta boa: desfaz a escada do backoff.
-        backoffFloorMs = PAYMENT_POLL_BACKOFF_MIN_MS;
-        const paymentStatus = verifyData?.order?.paymentStatus;
+          if (paymentStatus === 'approved') {
+            // Aborta já: nenhuma resposta atrasada repete toast ou navegação.
+            controller.abort();
+            clearCart();
+            setProcessing(false);
+            setPendingOrderId('');
+            setPendingOrderEmail('');
+            setPaymentUrl('');
+            setPaymentFailed(false);
+            setStatusTone('success');
+            pushToast('Pagamento aprovado.', 'success');
+            setStatus('Tudo certo! Pagamento aprovado. Levando você para a área de downloads…');
+            navigate(`${ROUTES.downloads}?order=${encodeURIComponent(pendingOrderId)}&success=1`);
+            return;
+          }
 
-        if (paymentStatus === 'approved') {
-          clearInterval(interval);
-          clearCart();
-          setProcessing(false);
-          setPendingOrderId('');
-          setPendingOrderEmail('');
-          setPaymentUrl('');
-          setStatusTone('success');
-          pushToast('Pagamento aprovado.', 'success');
-          setStatus('Tudo certo! Pagamento aprovado. Levando você para a área de downloads…');
-          navigate(`${ROUTES.downloads}?order=${encodeURIComponent(pendingOrderId)}&success=1`);
-          return;
-        }
-
-        if (paymentStatus === 'rejected' || paymentStatus === 'cancelled') {
-          clearInterval(interval);
-          setProcessing(false);
-          setPendingOrderId('');
-          setPendingOrderEmail('');
-          setPaymentUrl('');
-          setStatusTone('error');
-          setStatus(
-            'Não conseguimos confirmar este pagamento. Você pode tentar de novo com outro método sem perder o carrinho.',
-          );
-          pushToast('Pagamento não confirmado.', 'warning');
+          // Recusa NÃO é final no Checkout Pro (M32): a cliente pode tentar
+          // outro cartão ou Pix na mesma aba do Mercado Pago, e o pedido ainda
+          // ser aprovado (o webhook aceita rejected → approved). O polling e o
+          // link continuam; a saída é o botão "Começar novo pedido".
+          if (paymentStatus === 'rejected' || paymentStatus === 'cancelled') {
+            if (!failureShown) {
+              failureShown = true;
+              setPaymentFailed(true);
+              setStatusTone('error');
+              setStatus(
+                'O pagamento não foi aprovado. Tente outro cartão ou Pix na aba do Mercado Pago — confirmamos aqui.',
+              );
+              pushToast('Pagamento não aprovado. Dá para tentar de novo.', 'warning');
+            }
+          } else if (failureShown) {
+            // Nova tentativa em análise depois da recusa: volta a esperar.
+            failureShown = false;
+            setPaymentFailed(false);
+            setStatusTone('info');
+            setStatus(
+              'Aguardando confirmação do pagamento. Vamos te avisar aqui assim que aprovar.',
+            );
+          }
         }
       } catch (pollError) {
+        if (signal.aborted) return;
         if (import.meta.env.DEV) {
           console.warn('[checkout] verify-payment falhou, tentando novamente:', pollError.message);
         }
       }
-    }, PAYMENT_POLL_INTERVAL_MS);
+
+      schedule(nextDelayMs);
+    }
+
+    schedule(PAYMENT_POLL_INTERVAL_MS);
 
     return () => {
-      cancelled = true;
-      clearInterval(interval);
+      controller.abort();
+      if (timer) clearTimeout(timer);
     };
   }, [pendingOrderId, pendingOrderEmail, clearCart, navigate, pushToast]);
 
+  // Saiu da tela no meio da criação do pagamento (B17): a resposta atrasada
+  // é descartada e não abre o Mercado Pago por cima de outra página.
+  useEffect(
+    () => () => {
+      attemptRef.current += 1;
+      createControllerRef.current?.abort();
+    },
+    [],
+  );
+
+  // Pelo tom, e não pelo texto: a mensagem de recusa ("não foi aprovado")
+  // também contém "aprovado" e acendia o passo "Liberado" (M32).
   const statusStep = useMemo(() => {
-    if (status.includes('aprovado')) return 2;
-    if (status.includes('Aguardando')) return 1;
-    if (processing) return 0;
+    if (statusTone === 'success') return 2;
+    if (pendingOrderId) return 1;
     return 0;
-  }, [processing, status]);
+  }, [pendingOrderId, statusTone]);
 
   const stepperDescription = useMemo(() => {
+    if (paymentFailed) {
+      return 'O Mercado Pago recusou a tentativa. Você pode pagar de novo na mesma cobrança, pelo botão "Abrir pagamento".';
+    }
+
     if (processing) {
       return 'Estamos preparando seu pagamento. Se a cobrança não abrir sozinha, use o botão "Abrir pagamento".';
     }
@@ -330,12 +379,12 @@ export function CheckoutPage() {
       return 'Acompanhando a confirmação do pagamento em tempo real. Se a cobrança não abriu, use o botão "Abrir pagamento".';
     }
 
-    if (status.includes('aprovado')) {
+    if (statusTone === 'success') {
       return 'Pagamento confirmado. Os próximos passos já estão liberados.';
     }
 
     return 'Preencha seus dados e avance para o pagamento.';
-  }, [processing, status]);
+  }, [paymentFailed, processing, status, statusTone]);
 
   async function onSubmit(formData) {
     const name = formData.name.trim();
@@ -347,7 +396,13 @@ export function CheckoutPage() {
       return;
     }
 
+    const attempt = attemptRef.current + 1;
+    attemptRef.current = attempt;
+    const isCurrentAttempt = () => attemptRef.current === attempt;
+
     setProcessing(true);
+    setSessionExpired(false);
+    setPaymentFailed(false);
     setStatusTone('info');
     setPaymentUrl('');
     setStatus('Estamos preparando seu pagamento…');
@@ -358,6 +413,7 @@ export function CheckoutPage() {
     const checked = revalidateCart
       ? await revalidateCart()
       : { ok: false, cart, changed: [], removed: [] };
+    if (!isCurrentAttempt()) return;
     if (checked.ok && (checked.changed.length > 0 || checked.removed.length > 0)) {
       setProcessing(false);
       setStatusTone('error');
@@ -369,6 +425,9 @@ export function CheckoutPage() {
       return;
     }
     const itemsToCharge = checked.ok ? checked.cart : cart;
+    // Dono do pedido lembrado no navegador (M37): a conta logada ou a recém-criada.
+    let buyerUid = String(customerSession?.uid || '');
+    const controller = new AbortController();
 
     try {
       if (!customerSession?.email) {
@@ -378,6 +437,7 @@ export function CheckoutPage() {
           password: formData.password,
           source: 'checkout',
         });
+        if (!isCurrentAttempt()) return;
         setValue('password', '');
         if (registration?.verificationRequired) {
           setProcessing(false);
@@ -390,6 +450,7 @@ export function CheckoutPage() {
         if (!registration?.user?.email) {
           throw new Error('Não foi possível iniciar sua sessão. Entre na conta para continuar.');
         }
+        buyerUid = String(registration.user.uid || '');
       }
       const payload = {
         items: itemsToCharge.map((item) => ({ productId: item.id, quantity: item.quantity || 1 })),
@@ -403,12 +464,18 @@ export function CheckoutPage() {
       // O serviço já valida o envelope e a presença da URL de pagamento — sem
       // isso, `undefined` viajava até o `window.open` e o navegador abria uma
       // aba em branco, sem nenhum erro na tela.
-      const { orderId: novoPedido, paymentUrl: nextPaymentUrl } = await createPayment(payload);
+      createControllerRef.current = controller;
+      const { orderId: novoPedido, paymentUrl: nextPaymentUrl } = await createPayment(payload, {
+        signal: controller.signal,
+      });
+      // A tela saiu (ou outro envio começou) enquanto o pedido era criado:
+      // nada de abrir o Mercado Pago nem de assumir este pedido (B17).
+      if (!isCurrentAttempt()) return;
 
-      // Só o código: o e-mail do pedido é o da conta (a sessão o traz de volta
-      // em /downloads), então não precisa ficar guardado no navegador.
-      localStorage.setItem('lastOrderId', novoPedido);
-      localStorage.removeItem('lastOrderEmail');
+      // Só o código, e amarrado à conta (M37): o e-mail do pedido é o da conta
+      // (a sessão o traz de volta em /downloads), e outra pessoa no mesmo
+      // navegador não herda o pedido.
+      rememberLastOrder(novoPedido, buyerUid);
 
       // Guarda a URL para o botão de fallback e tenta abrir o popup. Em iOS/
       // Safari o popup pode ser bloqueado — por isso o link fica sempre visível.
@@ -422,11 +489,29 @@ export function CheckoutPage() {
       setPendingOrderEmail(email);
       setPendingOrderId(novoPedido);
     } catch (submitError) {
+      // Tentativa abandonada (tela fechada, outro envio): ninguém espera resposta.
+      if (!isCurrentAttempt() || submitError?.name === 'AbortError') return;
       setProcessing(false);
       setStatusTone('error');
+
+      // A sessão provisória do checkout (1h) venceu, ou a conta sumiu (M34).
+      // Sem isto a tela seguia em "Comprando como…", sem senha, Google nem
+      // "Já tenho conta", e cada clique repetia o mesmo 401.
+      if (submitError?.code === ERROR_CODES.CUSTOMER_SESSION_INVALID) {
+        setCustomerSession?.(null);
+        setSessionExpired(true);
+        setStatus(
+          'Sua sessão expirou. Entre na conta para continuar. Se ainda não confirmou o e-mail, use o link que enviamos antes de entrar.',
+        );
+        pushToast('Sua sessão expirou. Entre de novo para pagar.', 'warning');
+        return;
+      }
+
       const message = submitError.message || 'Erro ao processar checkout.';
       setStatus(message);
       pushToast(message, 'error');
+    } finally {
+      if (createControllerRef.current === controller) createControllerRef.current = null;
     }
   }
 
@@ -438,21 +523,26 @@ export function CheckoutPage() {
 
   // Cancela a espera de confirmação: zera o pedido pendente e reabilita o form
   // para o cliente revisar os dados e tentar novamente sem perder o carrinho.
+  // Só aparece DEPOIS de o pedido existir (B17): cancelar no meio da criação
+  // deixava o pedido e a reserva de cupom órfãos, e a resposta atrasada ainda
+  // reabria o Mercado Pago.
   function cancelProcessing() {
+    attemptRef.current += 1;
     setProcessing(false);
     setPendingOrderId('');
     setPendingOrderEmail('');
     setPaymentUrl('');
+    setPaymentFailed(false);
     setStatusTone('info');
     setStatus('Você pode revisar seus dados e tentar de novo. Seu carrinho continua salvo.');
   }
 
   const discount = activeCoupon?.discount || 0;
   const displayTotal = Math.max(0, total - discount);
-  // Pedido da volta do MP: o e-mail é o da compra, guardado no submit.
+  // Pedido da volta do MP: só o desta conta (M37) — num computador
+  // compartilhado, o pedido lembrado pode ser de outra pessoa.
   const returnOrderId =
-    paymentReturn.orderId ||
-    (paymentReturn.status ? globalThis.localStorage?.getItem('lastOrderId') || '' : '');
+    paymentReturn.orderId || (paymentReturn.status ? readLastOrder(customerSession?.uid) : '');
 
   async function onGoogleSignIn() {
     setGoogleLoading(true);
@@ -833,13 +923,22 @@ export function CheckoutPage() {
                   </a>
                 ) : null}
 
-                {processing ? (
+                {pendingOrderId ? (
                   <button
                     type="button"
                     onClick={cancelProcessing}
                     className="mt-2 inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-50"
                   >
-                    <i className="bi bi-x-circle" aria-hidden="true" /> Cancelar e tentar de novo
+                    {paymentFailed ? (
+                      <>
+                        <i className="bi bi-arrow-repeat" aria-hidden="true" /> Começar novo pedido
+                      </>
+                    ) : (
+                      <>
+                        <i className="bi bi-x-circle" aria-hidden="true" /> Cancelar e tentar de
+                        novo
+                      </>
+                    )}
                   </button>
                 ) : null}
 
@@ -873,6 +972,14 @@ export function CheckoutPage() {
                 }`}
               >
                 {status}
+                {sessionExpired && !customerSession?.email ? (
+                  <Link
+                    to={`${ROUTES.login}?mode=login&redirect=${ROUTES.checkout}`}
+                    className="mt-2 flex min-h-[44px] w-fit items-center gap-1.5 rounded-lg bg-brand-600 px-4 py-1.5 text-sm font-semibold text-white transition hover:bg-brand-700"
+                  >
+                    Entrar na conta <i className="bi bi-arrow-right" aria-hidden="true" />
+                  </Link>
+                ) : null}
               </output>
             ) : null}
           </article>

@@ -1,6 +1,7 @@
 import PropTypes from 'prop-types';
 import { useState } from 'react';
 import { ModalWizard } from './ModalWizard';
+import { COUPON_CODE_MAX_LENGTH } from '../constants/coupon';
 import { useToast } from '../hooks/useToast';
 
 const INPUT_CLASS =
@@ -154,6 +155,14 @@ export function CouponWizard({ isOpen, onClose, onSubmit, initialCoupon = null }
       pushToast('Informe ao menos um e-mail.', 'error');
       return;
     }
+    // Datas invertidas davam "Cupom criado." e um cupom que ninguém usava
+    // (B22). O servidor também recusa; aqui a dona vê antes de enviar.
+    const validFrom = startOfBrtDayIso(formData.validFrom);
+    const validUntil = endOfBrtDayIso(formData.validUntil);
+    if (validFrom && validUntil && Date.parse(validFrom) > Date.parse(validUntil)) {
+      pushToast('A data de início precisa ser igual ou anterior à data de fim.', 'error');
+      return;
+    }
 
     // Espera a resposta e não fecha sozinho: quem fecha é o pai, só no
     // sucesso. Um 409 ("Já existe um cupom com esse código.") deixa o que foi
@@ -172,8 +181,8 @@ export function CouponWizard({ isOpen, onClose, onSubmit, initialCoupon = null }
         ...(eligibleEmails ? { eligibleEmails } : {}),
         purchasesRequired:
           formData.audience === 'purchase_milestone' ? Number(formData.purchasesRequired) : null,
-        validFrom: startOfBrtDayIso(formData.validFrom),
-        validUntil: endOfBrtDayIso(formData.validUntil),
+        validFrom,
+        validUntil,
         active: formData.active,
       });
     } finally {
@@ -212,7 +221,7 @@ export function CouponWizard({ isOpen, onClose, onSubmit, initialCoupon = null }
             value={formData.code}
             onChange={handleChange}
             placeholder="Ex: VOLTEI15"
-            maxLength={64}
+            maxLength={COUPON_CODE_MAX_LENGTH}
             className={`${INPUT_CLASS} font-mono uppercase`}
           />
           <p className="mt-1 text-xs text-slate-500">

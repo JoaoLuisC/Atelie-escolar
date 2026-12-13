@@ -1,7 +1,9 @@
 import { apiRequest, apiError } from '../utils/api';
 import {
   buildStaffOAuthRedirectUrl,
+  clearSupabaseBrowserSession,
   getSupabaseBrowserClient,
+  readAuthRedirectParams,
   STAFF_OAUTH_MARKER,
 } from './supabase-browser';
 
@@ -39,17 +41,24 @@ export async function loginAdmin({
 }
 
 export async function logoutAdmin() {
-  const { response, data } = await apiRequest('/admin/logout', {
-    method: 'POST',
-    credentials: 'include',
-    cache: 'no-store',
-  });
+  try {
+    const { response, data } = await apiRequest('/admin/logout', {
+      method: 'POST',
+      credentials: 'include',
+      cache: 'no-store',
+    });
 
-  if (!response.ok || !data.success) {
-    throw apiError(data, 'Falha ao encerrar sessao admin.');
+    if (!response.ok || !data.success) {
+      throw apiError(data, 'Falha ao encerrar sessao admin.');
+    }
+
+    return data;
+  } finally {
+    // G3: tokens do Supabase que tenham sobrado neste navegador (volta do
+    // Google, troca de senha) saem junto, mesmo se o servidor falhar — no
+    // computador da escola, a próxima pessoa não pode herdá-los.
+    await clearSupabaseBrowserSession();
   }
-
-  return data;
 }
 
 export async function getAdminSession() {
@@ -104,30 +113,40 @@ export async function completeStaffGoogleLogin() {
   if (!globalThis.window) return null;
   const url = new URL(globalThis.window.location.href);
   if (url.searchParams.get('oauth') !== STAFF_OAUTH_MARKER) return null;
-
-  const supabase = await getSupabaseBrowserClient();
-  const { data: sessionData } = supabase ? await supabase.auth.getSession() : { data: null };
-  const accessToken = sessionData?.session?.access_token;
+  const { code, error: oauthError } = readAuthRedirectParams(url.toString());
 
   // Limpa `oauth`/`code` da URL já: um F5 não pode repetir a troca.
   url.searchParams.delete('oauth');
   url.searchParams.delete('code');
   url.searchParams.delete('state');
-  const oauthError = url.searchParams.get('error');
   url.searchParams.delete('error');
+  url.searchParams.delete('error_code');
   url.searchParams.delete('error_description');
   url.hash = '';
   globalThis.window.history.replaceState({}, document.title, url.toString());
 
-  if (!accessToken) {
-    throw new Error(
-      oauthError === 'access_denied'
-        ? 'O login com Google foi cancelado.'
-        : 'Não foi possível entrar com Google. Tente de novo.',
-    );
-  }
+  const supabase = await getSupabaseBrowserClient();
 
   try {
+    // Só a sessão trocada AGORA por este `code` vale (G3). Com `?error=` (ela
+    // cancelou no Google) nada é trocado: antes, o `getSession()` devolvia a
+    // sessão que tivesse sobrado no navegador e o painel abria na conta de
+    // outra pessoa.
+    let accessToken = '';
+    if (supabase && code && !oauthError) {
+      const { data: exchanged, error: exchangeError } =
+        await supabase.auth.exchangeCodeForSession(code);
+      if (!exchangeError) accessToken = exchanged?.session?.access_token || '';
+    }
+
+    if (!accessToken) {
+      throw new Error(
+        oauthError === 'access_denied'
+          ? 'O login com Google foi cancelado.'
+          : 'Não foi possível entrar com Google. Tente de novo.',
+      );
+    }
+
     const { response, data } = await apiRequest('/admin/login-google', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -140,7 +159,7 @@ export async function completeStaffGoogleLogin() {
     return data;
   } finally {
     // A sessão vive no cookie HttpOnly; os tokens do Supabase saem do
-    // localStorage (mesmo motivo do login do cliente: superfície de XSS).
-    await supabase?.auth.signOut({ scope: 'local' }).catch(() => {});
+    // navegador em qualquer desfecho (mesmo motivo do login do cliente).
+    await clearSupabaseBrowserSession(supabase);
   }
 }

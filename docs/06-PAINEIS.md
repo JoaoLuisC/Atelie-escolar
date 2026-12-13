@@ -75,7 +75,9 @@ com cache, o relatório continuava visível depois do logout.
 
 **Auditoria.** Toda escrita (produtos, categorias, cupons, pedidos, usuários, settings, upload,
 dona da loja, papel, Minha conta, limpeza de eventos) vai para `admin_audit_log`
-(`lib/admin-audit.js`): e-mail de quem fez, ação, alvo, antes/depois com segredos redigidos e IP.
+(`lib/admin-audit.js`): e-mail de quem fez, ação, alvo, antes/depois só dos campos que mudaram e IP.
+Segredos, telefone e CPF são redigidos; e-mails viram hash curto; listas de e-mails e respostas à
+cliente viram contagem.
 A tabela é append-only (triggers barram UPDATE/DELETE), com retenção de 18 meses. Leituras não
 são registradas.
 
@@ -92,10 +94,15 @@ plataforma não tem tela de pedidos, produtos nem relatórios: isso é da dona d
 
 - **Cards:** número de professores e de clientes, faturamento total e do mês (plataforma inteira).
 - **Professores:** nome, e-mail, número de produtos, selo "Dona da loja". Ações: **Tornar dona da
-  loja** (`PUT /api/admin/store-owner`; vale a partir do próximo login dela) e **Remover acesso**
-  (volta a cliente; desabilitado para a dona).
+  loja** (`PUT /api/admin/store-owner`; derruba a sessão da dona antiga e da nova, que entram de
+  novo), **Transferir produtos para…** (passa todos os produtos dela para outra professora) e
+  **Remover acesso** (volta a cliente; desabilitado para a dona; com produtos, a tela pede para
+  transferir antes e o servidor recusa com 409).
+- **Materiais aguardando aprovação:** material enviado pela área do professor (nasce fora da loja),
+  com **Publicar na loja** (`PATCH /api/admin/products`, que grava `approved_at`).
 - **Clientes:** os 12 mais recentes, com **Tornar professor(a)**.
-- **Produtos sem professor:** produtos com `seller_id` vazio e um seletor para atribuir
+- **Produtos sem professor:** produtos com `seller_id` vazio ou de quem não é mais professora, e um
+  seletor para atribuir
   (`PUT /api/admin/product-seller`). Só a plataforma vê esses produtos: o painel da dona mostra
   apenas os dela.
 
@@ -173,6 +180,9 @@ Visão de relance, só leitura.
 - **Gráficos:** receita dos últimos 7 dias, receita por categoria (top 5), Curva ABC resumida
   (top 8), mix de clientes novos × recorrentes.
 - **Pedidos recentes:** os 8 últimos, com "Detalhes" (`OrderDetailModal`).
+- **Produtos sem dona:** aviso no topo quando há produto com `seller_id` vazio (ele e os pedidos
+  dele não entram neste painel).
+- Dias e meses dos números e gráficos são os de Brasília.
 - **Vendas por região:** card reservado, sem dados (o checkout não pede o estado).
 
 Fonte: `GET /api/admin/dashboard` + `GET /api/admin/kpis?window=12`.
@@ -201,8 +211,9 @@ Tabela por produto, ordenada por unidades vendidas: vendas, receita, downloads e
 ### Produtos → Categorias (`categorias`)
 
 Cards com cor, nome, selo destaque e status. Nova/Editar (`CategoryWizard`: nome, cor, destaque,
-ativa; o slug sai do nome) e Excluir — a confirmação avisa quantos produtos ficam "Sem categoria" e
-se alguma faixa da página inicial some. Fonte: `/api/admin/categories` (409 em slug repetido).
+ativa; o slug sai do nome) e Excluir — a confirmação avisa quantos produtos (de todas as professoras)
+ficam "Sem categoria" e se alguma faixa da página inicial some. Fonte: `/api/admin/categories`
+(409 em slug repetido).
 
 ### Pedidos (`pedidos`)
 
@@ -227,7 +238,8 @@ outros).
 ### Cupons (`cupons`)
 
 Cards com código, desconto (% ou valor fixo), status, validade, usos (`used_count`/`max_uses`),
-público e limite por cliente, e pedido mínimo. Novo/Editar (`CouponWizard`) e Excluir. Fonte:
+público e limite por cliente, e pedido mínimo. Novo/Editar (`CouponWizard`) e Excluir (cupom já
+usado em pedido é desativado em vez de apagado, e o código dele não muda mais). Fonte:
 `/api/admin/coupons`. A validação de uso acontece no checkout (`/api/validate-coupon` como prévia,
 `create-payment` de verdade). Cupom vale para o pedido inteiro.
 
@@ -299,12 +311,16 @@ configuradas, nunca o token).
   (`product_images`); no Pinterest, título (padrão: a legenda) e link são opcionais.
 - **TikTok:** vídeo de até 64 MB e privacidade; o servidor consulta `creator_info` e só aceita a
   privacidade que a conta permite (padrão "Somente eu"). O navegador envia o vídeo direto para o
-  TikTok.
+  TikTok (`open-upload.tiktokapis.com`, liberado no `connect-src` da CSP) e, quando o envio
+  termina, avisa o servidor (`action: "confirm-upload"`).
 - **WhatsApp:** mensagem de texto para um número com DDI (8 a 15 dígitos), pela Cloud API.
 
 Erros em linguagem simples: entrada inválida 400, token vencido/sem permissão ou mídia recusada
-422, limite da rede 429, rede fora do ar 502. Limite de 20 publicações por hora. Cada publicação
-entra no audit log sem a legenda (só rede, id externo e se tinha mídia/link). Variáveis em
+422, limite da rede 429, rede fora do ar 502. Limite de 20 publicações por hora. A mídia precisa
+ser a URL pública do Storage do projeto (o painel sobe antes). O painel espera até 55 s; se
+estourar, avisa que a publicação **pode ter saído** e pede confirmação antes de reenviar o mesmo
+conteúdo. Cada publicação entra no audit log sem a legenda (só rede, id externo e se tinha
+mídia/link); no TikTok, só depois que o vídeo chegou. Variáveis em
 [03-SETUP-E-DEPLOY](./03-SETUP-E-DEPLOY.md), §2.2.
 
 ### Página da loja (`vitrine`)
@@ -313,7 +329,9 @@ Duas sub-abas: **Página** (tudo o que aparece na home e em volta dela) e **Vitr
 produtos)**.
 
 **Página** (`HomeContentEditor`, setting `homeContent`). O mesmo rascunho tem dois modos, com o
-botão "Salvar página" sempre à mão; nada é publicado até salvar.
+botão "Salvar página" sempre à mão; nada é publicado até salvar. O rascunho sobrevive à troca para a
+sub-aba Vitrine (o editor fica montado, só escondido); trocar de aba do painel, sair ou fechar o
+navegador com alteração não salva pede confirmação.
 
 - **Editar na página** (padrão): a prévia (`HomePreview`) é a própria `HomePage` com cabeçalho e
   rodapé do rascunho, numa tela de computador, tablet ou celular (botões no topo) reduzida para
@@ -358,9 +376,10 @@ O que cada parte permite:
 
 **Vitrine (faixas de produtos)** (`VitrineTab`, setting `homeSections`). Lista ordenada de faixas: por
 **Categoria**, **Mais vendidos** ou **Novidades** (no máximo uma de cada especial), com título e
-limite de 4 a 20 produtos. Adicionar, remover, subir/descer e "Salvar vitrine" (grava tudo de uma
-vez). A home lê `GET /api/home-sections`. A prévia mostra as faixas como estão salvas, não o
-rascunho deste cartão.
+limite de 4 a 20 produtos; até 12 faixas. Adicionar, remover, subir/descer e "Salvar vitrine" (grava
+tudo de uma vez). Salvar sem nenhuma faixa deixa a home sem faixas; o padrão só aparece enquanto a
+vitrine nunca foi salva. A home lê `GET /api/home-sections`. A prévia mostra as faixas como estão
+salvas, não o rascunho deste cartão.
 
 ### Minha conta (`conta`)
 
@@ -373,10 +392,11 @@ Ver [Minha conta](#minha-conta) abaixo.
 `TeachersPage`, página única para professor(a) que não é a dona da loja.
 
 - **Cards:** meus produtos (quantos visíveis na loja), vendas e receita.
-- **Meus produtos:** nome, categoria, preço, vendas e receita de cada um, com Pausar/Ativar
-  (`PATCH /api/teacher/products`).
-- **Novo material:** nome, descrição, link do arquivo, preço e categoria
-  (`POST /api/teacher/products`; nasce ativo e com o `seller_id` dele).
+- **Meus produtos:** nome, categoria, preço, vendas, receita e situação (Na loja, Aguardando
+  aprovação, Pausado) de cada um, com Pausar/Ativar depois de aprovado (`PATCH /api/teacher/products`).
+- **Novo material:** nome, descrição, envio do arquivo (`/api/admin/upload-url`, pasta
+  `product_files/<seller_id>/`), preço e categoria (`POST /api/teacher/products`; nasce fora da loja,
+  com o `seller_id` dele, até o admin publicar).
 - **Minha conta** no fim da página. Botão "Sair".
 
 Fonte: `GET /api/teacher/dashboard` (só produtos com o `seller_id` dele). Não vê pedidos, clientes
@@ -432,10 +452,8 @@ abertos.
 
 Itens a resolver, também listados em [10-ROADMAP](./10-ROADMAP.md):
 
-- **Área do professor não entrega arquivo.** O formulário pede "Link do arquivo para download"
-  (campo de URL), mas o servidor só aceita arquivo do Storage da loja e o upload
-  (`/api/admin/upload-url`) é só da dona. Na prática, outro professor não consegue cadastrar um
-  material vendável. Também não tem fotos nem edição depois de criado.
+- **Área do professor sem fotos nem edição** depois de criado. O admin publica o material sem
+  conseguir abrir o arquivo pelo painel.
 - **Usuários × Professores e clientes.** As duas abas trocam papel; Usuários chama o professor de
   "Vendedor". A lista de Usuários esconde um e-mail fixo no código (`handlers/admin/users.js`).
 - **Dona da loja sem 2º fator.** Ela vê pedidos e e-mails de clientes e entra só com senha ou

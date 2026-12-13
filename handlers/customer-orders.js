@@ -3,8 +3,9 @@ const {
   serviceRoleHelpers: { listTableRows, updateTable },
 } = require('../lib/supabase');
 const { getCustomerSessionFromRequest } = require('../lib/customer-session');
+const { pendingCreatedAtFilters } = require('../lib/pending-session');
 const { getAdminClient } = require('../services/supabase-auth');
-const { ERROR_CODES, fail, guardMethod, ok } = require('../lib/http');
+const { ERROR_CODES, fail, guardMethod, ok, setCachePolicy } = require('../lib/http');
 const { createLogger } = require('../lib/logger');
 
 const log = createLogger('customer-orders');
@@ -131,16 +132,22 @@ async function adoptOrphanGuestOrders(uid, email) {
   return Array.isArray(adopted) ? adopted.length : 0;
 }
 
-function listOwnOrders(uid) {
+// `extraFilters`: na sessão provisória, só pedidos feitos depois que ela nasceu
+// (lib/pending-session.js).
+function listOwnOrders(uid, extraFilters = []) {
   return listTableRows('orders', {
     select: ORDER_COLUMNS,
-    filters: [{ column: 'customer_id', operator: 'eq', value: uid }],
+    filters: [{ column: 'customer_id', operator: 'eq', value: uid }, ...extraFilters],
     orderBy: 'created_at',
     ascending: false,
   });
 }
 
 module.exports = async function customerOrdersHandler(req, res) {
+  // A resposta leva tokens de download válidos: num computador compartilhado,
+  // o JSON não pode ficar no cache de disco do navegador (B3). Antes de tudo,
+  // para valer também nas respostas de erro.
+  setCachePolicy(res, 'sensitive');
   if (guardMethod(req, res, ['GET'])) return;
 
   try {
@@ -170,15 +177,23 @@ module.exports = async function customerOrdersHandler(req, res) {
       });
     }
 
+    // Sessão provisória (cadastro no checkout, e-mail não confirmado — G4):
+    // só os pedidos feitos depois que ela nasceu, e nada de adoção de órfãos
+    // (que já exigia e-mail confirmado; aqui nem se consulta a Admin API).
+    const pendingFilters = pendingCreatedAtFilters(session);
+    const isPending = pendingFilters.length > 0;
+
     // As duas chamadas são independentes: a leitura já vale por si, e a
     // identidade só serve para a reconciliação. Em paralelo para não pagar
     // dois RTTs em série no caminho comum (nenhum órfão para adotar).
     const [linkedOrders, identity] = await Promise.all([
-      listOwnOrders(uid),
-      resolveAuthIdentity(uid).catch((err) => {
-        log.warn('identidade_nao_resolvida', { reason: err.message });
-        return null;
-      }),
+      listOwnOrders(uid, pendingFilters),
+      isPending
+        ? null
+        : resolveAuthIdentity(uid).catch((err) => {
+            log.warn('identidade_nao_resolvida', { reason: err.message });
+            return null;
+          }),
     ]);
 
     let ordersRows = linkedOrders;

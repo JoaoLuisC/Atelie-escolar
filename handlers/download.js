@@ -67,7 +67,7 @@ module.exports = async function downloadHandler(req, res) {
     }
 
     const tokenRecord = await getTableRow('download_tokens', {
-      select: 'token,order_id,product_id,used,expires_at',
+      select: 'token,order_id,product_id,used,expires_at,first_used_at,download_count',
       filters: [{ column: 'token', value: token }],
     });
 
@@ -177,10 +177,24 @@ module.exports = async function downloadHandler(req, res) {
     // mesmo token recebem 0 linhas afetadas e são barradas (evita download duplo).
     // Feito ANTES de gerar a signed URL, mas só depois de validar o produto para
     // não consumir o token por erro de dado.
+    //
+    // `first_used_at` e `download_count` são a prova de download que sobrevive
+    // à reemissão do link e à purga de `download_logs` (M6 e B34): a devolução
+    // e o teto de 5 downloads leem daqui. A soma vem do valor lido acima, e é
+    // segura porque o UPDATE é condicionado ao MESMO token ainda não usado —
+    // uma reemissão no meio troca o token e este claim não pega linha nenhuma.
+    const claimedAt = new Date().toISOString();
+    const previousFirstUsedAt = tokenRecord.first_used_at || null;
+    const previousDownloadCount = Number(tokenRecord.download_count) || 0;
     const claimed = await updateTable(
       'download_tokens',
       { token: `eq.${tokenRecord.token}`, used: 'is.false' },
-      { used: true, used_at: new Date().toISOString() },
+      {
+        used: true,
+        used_at: claimedAt,
+        first_used_at: previousFirstUsedAt || claimedAt,
+        download_count: previousDownloadCount + 1,
+      },
     );
 
     if (!Array.isArray(claimed) || claimed.length === 0) {
@@ -198,10 +212,16 @@ module.exports = async function downloadHandler(req, res) {
       // já foi reivindicado, então devolvemos o claim para o comprador poder
       // repetir. Seguro contra corrida: só quem venceu o claim chega aqui.
       try {
+        // Nada foi entregue: a prova de download volta ao que era.
         await updateTable(
           'download_tokens',
           { token: `eq.${tokenRecord.token}` },
-          { used: false, used_at: null },
+          {
+            used: false,
+            used_at: null,
+            first_used_at: previousFirstUsedAt,
+            download_count: previousDownloadCount,
+          },
         );
       } catch (revertErr) {
         log.error('falha_ao_devolver_o_claim_do_token', { reason: revertErr.message });

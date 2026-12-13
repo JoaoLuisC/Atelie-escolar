@@ -65,7 +65,7 @@ const CATALOGO = [
     category: 'Festa Junina',
     categorySlug: 'festa-junina',
     createdAt: ANTIGO,
-    soldCount: 1,
+    salesRank: 2,
   },
   {
     id: 'p2',
@@ -75,7 +75,7 @@ const CATALOGO = [
     category: 'Formatura',
     categorySlug: 'formatura',
     createdAt: '2025-03-01T12:00:00.000Z',
-    soldCount: 5,
+    salesRank: 1,
   },
   {
     id: 'p3',
@@ -85,7 +85,7 @@ const CATALOGO = [
     category: 'Formatura',
     categorySlug: 'formatura',
     createdAt: '2025-02-01T12:00:00.000Z',
-    soldCount: 0,
+    salesRank: 3,
   },
   {
     // Categoria com nome de id (LOJA-02): nunca vira chip nem pílula.
@@ -96,7 +96,7 @@ const CATALOGO = [
     category: 'c0da613b-a3fc-4814-b171-28ce45e4028e',
     categorySlug: null,
     createdAt: ANTIGO,
-    soldCount: 0,
+    salesRank: 4,
   },
 ];
 
@@ -150,6 +150,22 @@ describe('ProductsPage · filtros na URL', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Remover filtro: Novidades/i }));
     expect(screen.getByTestId('url')).toHaveTextContent(/^\/produtos$/);
+  });
+
+  it('?preset=mais-vendidos ordena pela posição `salesRank` da API (B36)', async () => {
+    // A API não manda mais a quantidade vendida, só a posição. Ordenar por um
+    // `soldCount` que não vem deixaria o catálogo na ordem de chegada.
+    renderCatalogo('/produtos?preset=mais-vendidos');
+    await screen.findAllByRole('article');
+    const ordem = screen
+      .getAllByRole('heading', { level: 3 })
+      .map((heading) => heading.textContent);
+    expect(ordem).toEqual([
+      'Painel Formatura',
+      'Banner Quadrilha',
+      'Palavras Mágicas',
+      'Kit Festa',
+    ]);
   });
 
   it('clicar num chip escreve a categoria na URL; "Todos" a remove — LOJA-07', async () => {

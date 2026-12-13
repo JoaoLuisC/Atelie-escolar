@@ -110,6 +110,33 @@ describe('AnalysisTab · carregamento', () => {
   });
 });
 
+describe('AnalysisTab · Pareto de clientes (B20)', () => {
+  it('dois clientes com o mesmo e-mail mascarado aparecem os dois, sem chave repetida', async () => {
+    // O `id` de cliente é o e-mail mascarado: "pro***@gmail.com" se repete.
+    // Com `key={item.id}` o React avisava chave duplicada e podia deixar linha
+    // fantasma ao trocar o período.
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const mascarado = { id: 'pro***@gmail.com', name: 'pro***@gmail.com', curve: 'A' };
+    fetchAdminAbcCustomers.mockResolvedValue({
+      relationshipSummary: {},
+      items: [
+        { ...mascarado, rank: 1, revenue: 90, orderCount: 3, avgTicket: 30 },
+        { ...mascarado, rank: 2, revenue: 40, orderCount: 2, avgTicket: 20 },
+      ],
+    });
+
+    renderAba();
+
+    await waitFor(() => expect(screen.getByText('#2')).toBeInTheDocument());
+    expect(screen.getByText(/3 pedidos/)).toBeInTheDocument();
+    expect(screen.getByText(/2 pedidos/)).toBeInTheDocument();
+    const avisosDeChave = consoleError.mock.calls.filter((args) =>
+      String(args[0]).includes('same key'),
+    );
+    expect(avisosDeChave).toEqual([]);
+  });
+});
+
 describe('AnalysisTab · estados vazios', () => {
   it('não quebra quando as três respostas vêm vazias', async () => {
     fetchAdminAbcProducts.mockResolvedValue({ summary: {}, items: [], totalRevenue: 0 });

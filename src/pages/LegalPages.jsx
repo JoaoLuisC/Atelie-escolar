@@ -275,14 +275,21 @@ export function PrivacyPage() {
           <strong>Eventos de navegação:</strong> 180 dias.
         </li>
         <li>
-          <strong>Carrinhos não concluídos:</strong> 90 dias.
+          <strong>Carrinhos salvos:</strong> 90 dias (os que viraram compra, 90 dias depois da
+          compra).
         </li>
         <li>
           <strong>Histórico de e-mails enviados:</strong> 90 dias.
         </li>
         <li>
           <strong>Newsletter:</strong> enquanto você estiver inscrito. Inscrições não confirmadas
-          são apagadas depois de 30 dias, e descadastros depois de 90 dias.
+          são apagadas depois de 30 dias, e descadastros depois de 90 dias. De quem pediu para sair
+          guardamos só um código gerado a partir do e-mail (não dá para ler o endereço nele), para
+          nunca mais enviar e-mails de divulgação a esse endereço.
+        </li>
+        <li>
+          <strong>Registro de alterações feitas pela equipe da loja:</strong> 18 meses. Ele não
+          guarda telefone, CPF nem endereço de e-mail legível.
         </li>
       </ul>
       <p>
@@ -301,8 +308,9 @@ export function PrivacyPage() {
       <ul>
         <li>
           <strong>Acesso e portabilidade:</strong> o botão <em>Baixar meus dados</em> na{' '}
-          <Link to={ROUTES.conta}>sua conta</Link> gera um arquivo com seus pedidos, inscrição na
-          newsletter e carrinhos salvos.
+          <Link to={ROUTES.conta}>sua conta</Link> gera um arquivo com seus pedidos (com os
+          registros de download), inscrição na newsletter, carrinhos salvos e a lista de e-mails que
+          enviamos a você.
         </li>
         <li>
           <strong>Exclusão da conta:</strong> o botão <em>Excluir minha conta</em>, na mesma página.

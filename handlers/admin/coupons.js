@@ -36,6 +36,32 @@ function codeConflict() {
 }
 
 /**
+ * Algum pedido usa este cupom? Pelo `coupon_id` e, para pedido gravado antes
+ * dele existir, pelo código (B13). É o que decide se o código ainda pode mudar
+ * e se o cupom pode ser apagado.
+ */
+async function isCouponUsed(id, code) {
+  const byId = await listTableRows('orders', {
+    select: 'id',
+    filters: [{ column: 'coupon_id', value: id }],
+    limit: 1,
+  });
+  if (byId.length) return true;
+  if (!code) return false;
+  const byCode = await listTableRows('orders', {
+    select: 'id',
+    filters: [{ column: 'coupon_code', value: code }],
+    limit: 1,
+  });
+  return byCode.length > 0;
+}
+
+/** Violação de FK do PostgREST (23503): o pedido ainda aponta para o cupom. */
+function isForeignKeyViolation(err) {
+  return err?.details?.code === '23503' || /foreign key/i.test(String(err?.message || ''));
+}
+
+/**
  * Funde o corpo recebido com a linha existente ANTES de validar.
  *
  * A ordem importa e é a mesma de antes: num PUT parcial, o que não veio no
@@ -71,6 +97,15 @@ function mergeCouponInput(body = {}, existing = {}) {
   };
 }
 
+/**
+ * "Primeira compra" é um uso por cliente por definição (M4). Só o wizard
+ * forçava o 1; pela API o cupom saía sem teto individual.
+ */
+function perCustomerLimit(data) {
+  if (data.audience === 'new_customers') return 1;
+  return data.maxUsesPerCustomer != null ? Math.max(1, Math.floor(data.maxUsesPerCustomer)) : null;
+}
+
 /** Linha a persistir, a partir do payload já validado pelo schema. */
 function toCouponRow(data, existing = {}) {
   return {
@@ -80,8 +115,7 @@ function toCouponRow(data, existing = {}) {
     valid_from: data.validFrom ?? null,
     valid_until: data.validUntil ?? null,
     max_uses: data.maxUses != null ? Math.max(0, Math.floor(data.maxUses)) : null,
-    max_uses_per_customer:
-      data.maxUsesPerCustomer != null ? Math.max(1, Math.floor(data.maxUsesPerCustomer)) : null,
+    max_uses_per_customer: perCustomerLimit(data),
     min_order_amount: data.minOrderAmount != null ? Math.max(0, data.minOrderAmount) : null,
     active: data.active !== false,
     audience: data.audience || 'all',
@@ -137,7 +171,13 @@ async function createCoupon(body) {
   if (existing) return codeConflict();
 
   const [created] = await insertIntoTable('coupons', payload);
-  return { status: 201, body: { id: String(created.id) } };
+  // Auditoria (achados B4/M21): a linha validada, não o corpo cru. A factory
+  // troca a lista de e-mails por quantidade + impressão digital.
+  return {
+    status: 201,
+    body: { id: String(created.id) },
+    audit: { before: null, after: payload },
+  };
 }
 
 async function updateCoupon(body = {}) {
@@ -163,6 +203,19 @@ async function updateCoupon(body = {}) {
   const payload = toCouponRow(parsed.data, existing);
 
   if (payload.code !== existing.code) {
+    // Código já usado em pedido é imutável (B13): renomear fazia a devolução
+    // da reserva não achar o cupom. O banco também barra (trigger
+    // coupons_lock_code_after_use); aqui a mensagem é a da loja.
+    if (await isCouponUsed(id, existing.code)) {
+      return {
+        error: {
+          status: 409,
+          code: ERROR_CODES.CONFLICT,
+          message:
+            'Este cupom já foi usado em pedidos, então o código não pode mudar. Para outro código, crie um cupom novo.',
+        },
+      };
+    }
     const clash = await getTableRow('coupons', {
       select: 'id',
       filters: [{ column: 'code', value: payload.code }],
@@ -171,15 +224,44 @@ async function updateCoupon(body = {}) {
   }
 
   await updateTable('coupons', { id: `eq.${id}` }, payload);
-  return { status: 200, body: {} };
+  return { status: 200, body: {}, audit: { before: existing, after: payload } };
 }
 
+async function deactivateCoupon(id, before = null) {
+  await updateTable('coupons', { id: `eq.${id}` }, { active: false });
+  return { status: 200, body: { deactivated: true }, audit: { before, after: { active: false } } };
+}
+
+/**
+ * Cupom sem pedido é apagado. Cupom com pedido é DESATIVADO (B13): o pedido
+ * guarda `coupon_id` com FK RESTRICT, e apagar o cupom tirava da devolução da
+ * reserva e da recontagem o cupom que elas procuram. Quem chama vê
+ * `deactivated: true` e avisa a loja.
+ */
 async function deleteCoupon(rawId) {
   const parsed = parse(bigintId, rawId);
   if (!parsed.ok) return invalid('id é obrigatório.');
+  const id = parsed.data;
 
-  await deleteFromTable('coupons', { id: `eq.${parsed.data}` });
-  return { status: 200, body: {} };
+  const existing = await getTableRow('coupons', {
+    select: 'id,code',
+    filters: [{ column: 'id', value: id }],
+  });
+  if (!existing) return { status: 200, body: {} };
+
+  if (await isCouponUsed(id, existing.code)) return deactivateCoupon(id, existing);
+
+  let deleted;
+  try {
+    deleted = await deleteFromTable('coupons', { id: `eq.${id}` });
+  } catch (err) {
+    // Um pedido com o cupom entrou entre a checagem e o DELETE.
+    if (isForeignKeyViolation(err)) return deactivateCoupon(id, existing);
+    throw err;
+  }
+  // O DELETE já devolve a linha apagada: é ela o "antes" da auditoria (B4).
+  const before = (Array.isArray(deleted) ? deleted[0] : null) || existing;
+  return { status: 200, body: {}, audit: { before, after: null } };
 }
 
 module.exports = createAdminResourceHandler({

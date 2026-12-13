@@ -26,6 +26,26 @@ async function request(path, options = {}) {
   return data;
 }
 
+// M31 (revisão de 12/12/2026): o padrão de 15 s de apiRequest é menor que o
+// pior caso destes endpoints. Gemini tem 25 s (lib/gemini.js); as redes sociais
+// fazem até duas chamadas de 20 s mais um HEAD de 5 s
+// (handlers/admin/social-publish.js). O servidor não para quando a tela
+// desiste: o post saía, a tela dizia erro e o segundo clique duplicava.
+const AI_TIMEOUT_MS = 40_000;
+const SOCIAL_TIMEOUT_MS = 55_000;
+
+/**
+ * Estouro de tempo numa escrita que o servidor pode ter concluído: a mensagem
+ * diz isso, e `uncertain` deixa a tela tratar sem comparar texto (regra A2).
+ */
+function uncertainOutcome(error, message) {
+  if (error?.name !== 'TimeoutError') return error;
+  const uncertain = new Error(message);
+  uncertain.name = 'TimeoutError';
+  uncertain.uncertain = true;
+  return uncertain;
+}
+
 export async function fetchAdminDashboardData() {
   return request('/admin/dashboard');
 }
@@ -153,11 +173,19 @@ export async function fetchSalesStudy() {
 
 /** Gera uma análise nova dos últimos `days` dias (usa a IA). */
 export async function generateSalesStudy(days = 30) {
-  return request('/admin/sales-study', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ days }),
-  });
+  try {
+    return await request('/admin/sales-study', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ days }),
+      timeoutMs: AI_TIMEOUT_MS,
+    });
+  } catch (error) {
+    throw uncertainOutcome(
+      error,
+      'A análise demorou para responder e pode ter sido gerada. Confira abaixo antes de gerar de novo.',
+    );
+  }
 }
 
 export async function fetchAdminSetting(key) {
@@ -322,6 +350,7 @@ export async function requestAiAssist(task, input) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ task, input }),
+    timeoutMs: AI_TIMEOUT_MS,
   });
   return data.suggestion;
 }
@@ -331,10 +360,32 @@ export async function fetchSocialConnections() {
 }
 
 export async function publishSocialContent(payload) {
+  try {
+    return await request('/admin/social-publish', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      timeoutMs: SOCIAL_TIMEOUT_MS,
+    });
+  } catch (error) {
+    // No TikTok o servidor só reserva o envio; sem o vídeo, nada é publicado.
+    if (payload?.platform === 'tiktok') throw error;
+    throw uncertainOutcome(
+      error,
+      'A rede social demorou para responder e a publicação pode ter saído. Confira na rede antes de publicar de novo.',
+    );
+  }
+}
+
+/**
+ * Avisa o servidor que o vídeo chegou ao TikTok: só então a publicação entra
+ * na auditoria (M30). O `publishId` é o `publish_id` do `video/init`.
+ */
+export async function confirmTikTokPublish(publishId) {
   return request('/admin/social-publish', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
+    body: JSON.stringify({ platform: 'tiktok', action: 'confirm-upload', publishId }),
   });
 }
 

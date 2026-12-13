@@ -1,5 +1,6 @@
 import PropTypes from 'prop-types';
 import { useState } from 'react';
+import { COUPON_CODE_MAX_LENGTH } from '../constants/coupon';
 import { validateCoupon } from '../services/coupons';
 import { formatPrice } from '../utils/currency';
 
@@ -15,9 +16,10 @@ import { formatPrice } from '../utils/currency';
  * - onClear(): chamado quando o usuário remove o cupom
  * - disabled: bloqueia interação (ex: durante processamento)
  */
-// Mesmo teto do schema do backend (validation/payment.schemas.js): passar
-// disso só servia para a API recusar (LOJA-51).
-const MAX_CODE_LENGTH = 40;
+// Mesmo teto do schema do backend (validation/common.schemas.js), numa
+// constante só para a loja e o painel (B14): passar disso só servia para a API
+// recusar (LOJA-51).
+const MAX_CODE_LENGTH = COUPON_CODE_MAX_LENGTH;
 
 export function CouponField({ cart, applied, onApply, onClear, disabled = false }) {
   const [expanded, setExpanded] = useState(Boolean(applied));

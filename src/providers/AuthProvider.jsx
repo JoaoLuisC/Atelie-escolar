@@ -10,14 +10,26 @@ import {
 import {
   fetchCustomerSession,
   consumeCustomerSessionFromAuthCallback,
+  isCustomerOAuthCallback,
   loginCustomerWithEmail,
   loginCustomerWithGoogle,
   logoutCustomerSession,
   registerCustomerWithEmail,
   updateCustomerProfile,
 } from '../services/customer-auth';
+import { purgeLegacySupabaseStorage } from '../services/supabase-browser';
+import { forgetLastOrder } from '../utils/last-order';
 
 export const AuthContext = createContext(null);
+
+/** Falha da volta do Google em português, para a tela de login (M38). */
+function googleCallbackErrorMessage(error) {
+  // `fetch` sem rede rejeita com TypeError e texto do navegador, em inglês.
+  if (!error?.message || error?.name === 'TypeError') {
+    return 'Não foi possível entrar com Google: sem conexão com a loja. Tente de novo.';
+  }
+  return error.message;
+}
 
 export function AuthProvider({ children }) {
   const [adminAuthenticated, setAdminAuthenticated] = useState(false);
@@ -26,12 +38,19 @@ export function AuthProvider({ children }) {
   const [adminStoreOwner, setAdminStoreOwner] = useState(false);
   const [authReady, setAuthReady] = useState(false);
   const [customerSession, setCustomerSession] = useState(null);
+  // Volta do Google do cliente (M38): "Concluindo login…" desde o primeiro
+  // render, e o erro em estado para a tela mostrar — antes a falha sumia num
+  // `catch {}` vazio e o /login aparecia igual, sem aviso nenhum.
+  const [customerOAuthPending, setCustomerOAuthPending] = useState(() => isCustomerOAuthCallback());
+  const [customerOAuthError, setCustomerOAuthError] = useState('');
   // Garante que o consumo do callback OAuth rode uma única vez (evita
   // dupla execução em React StrictMode, que dispararia o POST 2x).
   const oauthCallbackConsumedRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
+    // Tokens do Supabase que a versão anterior deixou no localStorage (G3).
+    purgeLegacySupabaseStorage();
 
     async function bootstrap() {
       try {
@@ -79,25 +98,24 @@ export function AuthProvider({ children }) {
     }
     oauthCallbackConsumedRef.current = true;
 
-    let cancelled = false;
-
+    // Sem flag `cancelled`: o ref acima já impede a segunda execução, e no
+    // StrictMode a "desmontagem" simulada entre as duas descartava o resultado
+    // da única troca feita — a volta do Google ficava sem sessão e, agora,
+    // presa em "Concluindo login…". O AuthProvider não desmonta de verdade.
     async function hydrateFromOAuthCallback() {
       try {
         const callbackSession = await consumeCustomerSessionFromAuthCallback();
-        if (!callbackSession?.email || cancelled) {
-          return;
+        if (callbackSession?.email) {
+          setCustomerSession(callbackSession);
         }
-        setCustomerSession(callbackSession);
-      } catch {
-        // Ignore callback parse errors and keep existing local session state.
+      } catch (error) {
+        setCustomerOAuthError(googleCallbackErrorMessage(error));
+      } finally {
+        setCustomerOAuthPending(false);
       }
     }
 
     hydrateFromOAuthCallback();
-
-    return () => {
-      cancelled = true;
-    };
   }, []);
 
   const value = useMemo(
@@ -154,6 +172,8 @@ export function AuthProvider({ children }) {
       },
       setAdminAuthenticated,
       customerSession,
+      customerOAuthPending,
+      customerOAuthError,
       async loginCustomer({ email, password }) {
         const session = await loginCustomerWithEmail(email, password);
         setCustomerSession(session);
@@ -189,6 +209,9 @@ export function AuthProvider({ children }) {
           throw error;
         }
         setCustomerSession(null);
+        // O pedido lembrado era desta conta: não fica para quem usar o
+        // navegador depois (M37).
+        forgetLastOrder();
       },
       async updateCustomerName(name) {
         const session = await updateCustomerProfile(name);
@@ -210,7 +233,15 @@ export function AuthProvider({ children }) {
         setCustomerSession({ email, name, uid, role });
       },
     }),
-    [authReady, adminAuthenticated, adminRole, adminStoreOwner, customerSession],
+    [
+      authReady,
+      adminAuthenticated,
+      adminRole,
+      adminStoreOwner,
+      customerSession,
+      customerOAuthPending,
+      customerOAuthError,
+    ],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

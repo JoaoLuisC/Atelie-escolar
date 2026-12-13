@@ -15,6 +15,7 @@ const {
   serviceRoleHelpers: { listTableRows },
 } = require('../../lib/supabase');
 const { getSellerScope, scopeOrderRows } = require('../../lib/seller-scope');
+const { startOfZonedMonth } = require('../../lib/timezone');
 
 /**
  * GET /api/admin-kpis?window=12  (window em meses)
@@ -48,10 +49,6 @@ const { getSellerScope, scopeOrderRows } = require('../../lib/seller-scope');
 // 2026-10-01, ADM-01): uma hora de cache no navegador servia KPI velho depois
 // de uma escrita e depois do logout.
 
-function startOfMonth(date) {
-  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1));
-}
-
 module.exports = async function adminKpisHandler(req, res) {
   setAdminCorsHeaders(req, res);
   if (guardMethod(req, res, ['GET'])) return;
@@ -71,12 +68,12 @@ module.exports = async function adminKpisHandler(req, res) {
       Math.min(36, Number.parseInt(req.query?.window || '12', 10) || 12),
     );
 
+    // Meses de Brasília (M28): em UTC, a venda das 22:00 do último dia do mês
+    // contava no mês seguinte.
     const now = new Date();
-    const monthStart = startOfMonth(now);
-    const prevMonthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
-    const windowStart = new Date(
-      Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - windowMonths, 1),
-    );
+    const monthStart = startOfZonedMonth(now);
+    const prevMonthStart = startOfZonedMonth(now, -1);
+    const windowStart = startOfZonedMonth(now, -windowMonths);
 
     // Professora: só pedidos com material dela, no valor da parte dela.
     const { orders } = await scopeOrderRows(

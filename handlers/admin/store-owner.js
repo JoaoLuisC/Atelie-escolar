@@ -1,4 +1,4 @@
-const { ensureAdminSession } = require('../../lib/admin-session');
+const { ensureAdminSession, revokeStaffSessions } = require('../../lib/admin-session');
 const {
   getSupabaseConfig,
   serviceRoleHelpers: { getTableRow, insertIntoTable, updateTable },
@@ -15,7 +15,12 @@ const {
 } = require('../../lib/http');
 const { createLogger } = require('../../lib/logger');
 const { logAdminAction } = require('../../lib/admin-audit');
-const { SETTING_KEY, getStoreOwnerId } = require('../../lib/store-owner');
+const {
+  SETTING_KEY,
+  getStoreOwnerId,
+  normalizeUserId,
+  sameUserId,
+} = require('../../lib/store-owner');
 
 // GET/PUT /api/admin/store-owner — qual professora administra a loja
 // (lib/store-owner.js). Só admin: é ele quem entrega o painel da loja.
@@ -62,7 +67,9 @@ module.exports = async function adminStoreOwnerHandler(req, res) {
     }
 
     const before = await getStoreOwnerId();
-    const payload = { setting_key: SETTING_KEY, setting_value: { sellerId: sellerId.data } };
+    // Gravado em minúsculas, a forma que o login compara (B27).
+    const newOwnerId = normalizeUserId(sellerId.data);
+    const payload = { setting_key: SETTING_KEY, setting_value: { sellerId: newOwnerId } };
     const existing = await getTableRow('settings', {
       select: 'setting_key',
       filters: [{ column: 'setting_key', value: SETTING_KEY }],
@@ -73,15 +80,22 @@ module.exports = async function adminStoreOwnerHandler(req, res) {
       await insertIntoTable('settings', payload);
     }
 
+    // O "dona da loja" vai assinado no cookie: sem isto a antiga seguia com o
+    // painel da loja por até 8h, e a nova só ganhava acesso no próximo login
+    // (M11). Subir a versão de sessão das duas obriga as duas a entrar de novo.
+    if (!sameUserId(before, newOwnerId)) {
+      await Promise.all([before, newOwnerId].filter(Boolean).map((id) => revokeStaffSessions(id)));
+    }
+
     await logAdminAction({
       req,
       action: 'set_store_owner',
       targetType: 'settings',
       targetId: SETTING_KEY,
       before: { sellerId: before },
-      after: { sellerId: sellerId.data },
+      after: { sellerId: newOwnerId },
     });
-    return ok(res, { sellerId: sellerId.data });
+    return ok(res, { sellerId: newOwnerId });
   } catch (error) {
     log.error('handler_failed', { reason: error?.message || String(error) });
     return fail(res, {

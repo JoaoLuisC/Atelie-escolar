@@ -28,6 +28,16 @@ let initialized = false;
 let ga4Loaded = false;
 let pixelLoaded = false;
 const trackedPurchases = new Set();
+// Marca PERSISTENTE das compras já enviadas (M39). O `Set` acima é só desta
+// aba: a aba do Mercado Pago volta por `auto_return` com outro `Set` vazio, e
+// um F5 também — eram 2 Purchase por venda no Meta, que não deduplica pelo
+// `transaction_id` como o GA4. O localStorage é o mesmo para as abas do site.
+const PURCHASE_MARKS_KEY = 'trackedPurchases';
+const PURCHASE_MARKS_MAX = 50;
+// Parâmetros de login na URL (link de redefinição de senha, volta do Google).
+// O PageView automático manda a URL inteira para o Meta e o Google: com eles
+// na URL, o PageView inicial não sai (B19).
+const AUTH_URL_PARAMS = ['token_hash', 'code', 'access_token', 'refresh_token'];
 
 function readEnv(name) {
   try {
@@ -39,6 +49,17 @@ function readEnv(name) {
 
 const GA4_ID = readEnv('VITE_GA4_ID');
 const PIXEL_ID = readEnv('VITE_META_PIXEL_ID');
+
+function urlHasAuthSecrets() {
+  try {
+    const { search = '', hash = '' } = globalThis.location || {};
+    const query = new URLSearchParams(search);
+    const fragment = new URLSearchParams(String(hash).replace(/^#/, ''));
+    return AUTH_URL_PARAMS.some((name) => query.has(name) || fragment.has(name));
+  } catch {
+    return false;
+  }
+}
 
 function ensureGtagStub() {
   if (typeof globalThis.window === 'undefined') return;
@@ -62,7 +83,7 @@ function loadGA4() {
   globalThis.window.gtag('js', new Date());
   globalThis.window.gtag('config', GA4_ID, {
     anonymize_ip: true,
-    send_page_view: true,
+    send_page_view: !urlHasAuthSecrets(),
   });
 
   ga4Loaded = true;
@@ -95,8 +116,12 @@ function loadMetaPixel() {
     );
   }
 
+  // Sem configuração automática (B19): o pixel não lê sozinho botões e campos
+  // da página. Precisa vir ANTES do `init`. A correspondência avançada
+  // automática também precisa ficar desligada no Gerenciador de Eventos.
+  globalThis.window.fbq('set', 'autoConfig', false, PIXEL_ID);
   globalThis.window.fbq('init', PIXEL_ID);
-  globalThis.window.fbq('track', 'PageView');
+  if (!urlHasAuthSecrets()) globalThis.window.fbq('track', 'PageView');
   pixelLoaded = true;
 }
 
@@ -222,15 +247,46 @@ export function trackEvent(eventName, properties = {}) {
         metaPayload.content_ids = [String(clean.item_id)];
         metaPayload.content_type = 'product';
       }
-      globalThis.window.fbq('track', metaEvent, metaPayload);
+      // `eventID` estável por pedido (M39): se o mesmo Purchase escapar duas
+      // vezes (duas abas, outro aparelho), o Meta junta pelo ID.
+      if (eventName === 'purchase' && clean.transaction_id) {
+        globalThis.window.fbq('track', metaEvent, metaPayload, {
+          eventID: `purchase-${clean.transaction_id}`,
+        });
+      } else {
+        globalThis.window.fbq('track', metaEvent, metaPayload);
+      }
     }
+  }
+}
+
+function readPurchaseMarks() {
+  try {
+    const list = JSON.parse(globalThis.localStorage?.getItem(PURCHASE_MARKS_KEY) || '[]');
+    return Array.isArray(list) ? list.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
+function savePurchaseMark(key) {
+  try {
+    const list = readPurchaseMarks().filter((item) => item !== key);
+    list.push(key);
+    globalThis.localStorage?.setItem(
+      PURCHASE_MARKS_KEY,
+      JSON.stringify(list.slice(-PURCHASE_MARKS_MAX)),
+    );
+  } catch {
+    /* storage cheio ou bloqueado: fica só o Set desta aba */
   }
 }
 
 export function trackPurchaseOnce(orderId, payload) {
   const key = String(orderId || '');
-  if (!key || trackedPurchases.has(key)) return;
+  if (!key || trackedPurchases.has(key) || readPurchaseMarks().includes(key)) return;
   trackedPurchases.add(key);
+  savePurchaseMark(key);
   trackEvent('purchase', {
     transaction_id: key,
     ...payload,

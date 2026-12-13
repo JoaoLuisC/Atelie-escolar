@@ -66,15 +66,16 @@ function rpcRow({ allowed = true, remaining = 4, limit = 5, retryAfter = 600 } =
 /** Estado do mock: o que a próxima chamada da RPC devolve. */
 let rpcRows = rpcRow();
 
-function request(method, pathname, { headers = {}, body } = {}) {
+function request(method, pathname, { headers = {}, body, rawBody } = {}) {
   return new Promise((resolve, reject) => {
-    const payload = body === undefined ? undefined : JSON.stringify(body);
+    // `rawBody` vai como está (corpo de <form>); `body` vira JSON.
+    const payload = rawBody ?? (body === undefined ? undefined : JSON.stringify(body));
     const req = http.request(
       `${baseUrl}${pathname}`,
       {
         method,
         headers: {
-          ...(payload ? { 'content-type': 'application/json' } : {}),
+          ...(payload && rawBody === undefined ? { 'content-type': 'application/json' } : {}),
           ...headers,
         },
       },
@@ -227,6 +228,54 @@ describe('guardas de auth de cliente no app servido em produção', () => {
       });
 
       expect(res.status).toBe(200);
+    });
+  });
+
+  describe('login CSRF (M9): só a própria loja abre sessão', () => {
+    const ROTAS_QUE_ABREM_SESSAO = [
+      ['/api/auth/customer/login', { email: 'atacante@x.com', password: 'Senha#Forte1' }],
+      [
+        '/api/auth/customer/register',
+        { email: 'atacante@x.com', password: 'Senha#Forte1', name: 'A', source: 'checkout' },
+      ],
+      ['/api/auth/customer/google/callback', { accessToken: 'token-do-atacante' }],
+    ];
+
+    it.each(ROTAS_QUE_ABREM_SESSAO)(
+      '%s recusa origem externa com 403, antes do contador e do Supabase',
+      async (pathname, body) => {
+        const res = await request('POST', pathname, {
+          headers: { origin: 'https://site-malicioso.example' },
+          body,
+        });
+
+        expect(res.status).toBe(403);
+        expect(res.body?.error?.code).toBe('FORBIDDEN');
+        expect(res.headers['set-cookie']).toBeUndefined();
+        expect(global.fetch).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(ROTAS_QUE_ABREM_SESSAO)('%s recusa sem Origin nem Referer', async (pathname, body) => {
+      const res = await request('POST', pathname, { body });
+      expect(res.status).toBe(403);
+    });
+
+    it('corpo de <form> não é lido nas rotas de login (urlencoded só no descadastro)', async () => {
+      const res = await request('POST', '/api/auth/customer/login', {
+        headers: {
+          origin: 'http://localhost:5173',
+          'content-type': 'application/x-www-form-urlencoded',
+        },
+        rawBody: 'email=atacante%40x.com&password=Senha%23Forte1',
+      });
+
+      // Sem o corpo lido não há credencial: o GoTrue nem é chamado.
+      expect(res.status).toBe(401);
+      const chamadasGoTrue = global.fetch.mock.calls.filter((call) =>
+        String(call[0]).includes(GOTRUE_FRAGMENT),
+      );
+      expect(chamadasGoTrue).toEqual([]);
     });
   });
 

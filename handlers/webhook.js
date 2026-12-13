@@ -4,11 +4,14 @@ const {
   getSupabaseConfig,
   serviceRoleHelpers: { getTableRow, insertIntoTable, listTableRows, updateTable },
 } = require('../lib/supabase');
-const { ensureCustomerAccountFromCheckout } = require('../lib/customer-account-provisioning');
-const { sendOrderConfirmation } = require('../lib/order-confirmation');
-const { markCartsRecovered } = require('../lib/cart-recovery');
 const { recordEvent } = require('../lib/analytics-events');
 const { recordSecurityEvent, extractClientIp } = require('../lib/security-logger');
+const {
+  OPEN_PAYMENT_STATUS_FILTER,
+  recordDuplicatePayment,
+  recoverApprovalEffects,
+  runFirstApprovalEffects,
+} = require('../lib/order-approval');
 // Reconciliação de valor (P0-1) — porta ÚNICA, compartilhada com
 // handlers/verify-payment.js. O porquê de não ser código local está em
 // lib/payment-integrity.js: as duas cópias que existiam aqui e lá divergiram e
@@ -19,12 +22,29 @@ const { createLogger } = require('../lib/logger');
 
 const log = createLogger('webhook');
 
+// `payment_id` precisa vir no select (M1 da revisão de 12/12/2026): sem ele a
+// guarda "o estorno é de OUTRO pagamento" nunca disparava, e o estorno de uma
+// cobrança duplicada revogava o pedido válido. O banco falso dos testes passou
+// a respeitar o select, para este tipo de esquecimento quebrar teste.
 async function loadOrder(orderId) {
   return getTableRow('orders', {
     select:
-      'id,order_code,customer_name,customer_email,status,payment_status,total_amount,created_at,completed_at',
+      'id,order_code,customer_name,customer_email,status,payment_status,payment_id,total_amount,created_at,completed_at,first_approval_processed_at',
     filters: [{ column: 'order_code', value: orderId }],
   });
+}
+
+/**
+ * Notificação no formato IPN (o legado do Mercado Pago): `topic` + `id`, sem
+ * `type` e sem assinatura. A preferência pede só Webhooks
+ * (`?source_news=webhooks`), mas um IPN que ainda chegue não é ataque — antes
+ * virava `webhook_invalid_signature` (com alerta) a cada venda e escondia os
+ * ataques de verdade (B35). Responder 200 sem fazer nada é seguro: o IPN não
+ * aprova nada aqui, e o pagamento chega pela notificação assinada.
+ */
+function isLegacyIpn(req) {
+  const topic = req.query?.topic ?? req.body?.topic;
+  return Boolean(topic) && !req.body?.type && !req.headers?.['x-signature'];
 }
 
 async function loadOrderItems(orderInternalId) {
@@ -114,6 +134,10 @@ module.exports = async function webhookHandler(req, res) {
     // sendo "webhook rejeitado", mas dá para separar varredura da internet
     // (`hash_mismatch`/`missing_headers`) de replay de uma notificação real
     // (`stale_timestamp`), que é o único motivo que exige assinatura válida.
+    if (isLegacyIpn(req)) {
+      return ok(res, { message: 'IPN notification ignored; waiting for the signed webhook' });
+    }
+
     const signature = inspectWebhookSignature(req);
     if (!signature.valid) {
       await recordSecurityEvent({
@@ -211,12 +235,13 @@ module.exports = async function webhookHandler(req, res) {
       }
 
       // Transição idempotente e ATÔMICA: só a primeira notificação que muda o
-      // pedido de !approved → approved "vence". Reentregas/webhooks concorrentes
-      // veem 0 linhas afetadas e apenas devolvem os tokens já existentes, sem
-      // sobrescrever completed_at nem re-emitir eventos.
+      // pedido de um estado em aberto para approved "vence". Reentregas e
+      // webhooks concorrentes veem 0 linhas afetadas, sem sobrescrever
+      // completed_at nem re-emitir eventos. Pedido estornado ou com chargeback
+      // é final (M3): um pagamento aprovado depois NÃO o reaprova.
       const transitioned = await updateTable(
         'orders',
-        { id: `eq.${order.id}`, payment_status: 'neq.approved' },
+        { id: `eq.${order.id}`, payment_status: OPEN_PAYMENT_STATUS_FILTER },
         {
           payment_status: 'approved',
           payment_id: payment.id,
@@ -225,6 +250,30 @@ module.exports = async function webhookHandler(req, res) {
         },
       );
       const isFirstApproval = Array.isArray(transitioned) && transitioned.length > 0;
+
+      // Quem não venceu relê o pedido: a linha carregada lá em cima pode ser de
+      // antes da aprovação concorrente.
+      const current = isFirstApproval ? null : (await loadOrder(orderId)) || order;
+
+      if (
+        !isFirstApproval &&
+        current.payment_id &&
+        String(current.payment_id) !== String(payment.id)
+      ) {
+        // Outro pagamento já tinha quitado (ou estornado) este pedido: este é
+        // uma cobrança DUPLICADA (M2). Alerta para a loja estornar no MP.
+        await recordDuplicatePayment({
+          req,
+          order: current,
+          paymentIds: [current.payment_id, payment.id],
+          source: 'webhook',
+        });
+      }
+
+      if (!isFirstApproval && current.payment_status !== 'approved') {
+        // Estornado ou com chargeback: não há o que emitir.
+        return ok(res, { message: 'Order is no longer open; payment not applied' });
+      }
 
       // Emissão dos tokens continua idempotente: só cria quando ainda não há
       // nenhum. `order_items` passou a ser carregado apenas nesse caso — numa
@@ -236,34 +285,18 @@ module.exports = async function webhookHandler(req, res) {
         await createDownloadTokens(order, orderItems);
       }
 
+      // Conta, e-mail, carrinho e `payment_approved` (lib/order-approval.js):
+      // na primeira aprovação, ou de novo se quem aprovou caiu antes de
+      // terminá-los (M5).
       if (isFirstApproval) {
-        let provision = null;
-        try {
-          provision = await ensureCustomerAccountFromCheckout({
-            email: order.customer_email,
-            name: order.customer_name,
-          });
-        } catch (provisionErr) {
-          log.error('falha_ao_provisionar_conta_de_cliente', { reason: provisionErr.message });
-        }
-
-        // Confirmação do pedido — best-effort, nunca lança.
-        await sendOrderConfirmation({ order, isNewAccount: provision?.created === true });
-        // O carrinho virou pedido: o cron não manda mais o lembrete.
-        await markCartsRecovered(order.customer_email);
-
-        await recordEvent({
-          eventName: 'payment_approved',
-          orderId: order.id,
-          properties: {
-            order_code: order.order_code,
-            value: Number(order.total_amount || 0),
-            currency: 'BRL',
-            payment_id: payment.id,
-            payment_method: payment.payment_method_id || null,
-          },
+        await runFirstApprovalEffects({
+          order,
+          paymentId: payment.id,
+          paymentMethod: payment.payment_method_id,
           source: 'webhook',
         });
+      } else {
+        await recoverApprovalEffects({ order: current, source: 'webhook' });
       }
 
       // A resposta NÃO devolve mais os downloadTokens (achado P1-5).
@@ -301,9 +334,15 @@ module.exports = async function webhookHandler(req, res) {
         });
         return ok(res, { message: 'Refund is for another payment; order kept' });
       }
+      // A mesma guarda, ATÔMICA no UPDATE: entre a leitura acima e esta escrita
+      // outro pagamento pode ter aprovado o pedido.
       const revoked = await updateTable(
         'orders',
-        { id: `eq.${order.id}`, payment_status: 'eq.approved' },
+        {
+          id: `eq.${order.id}`,
+          payment_status: 'eq.approved',
+          or: `(payment_id.is.null,payment_id.eq.${payment.id})`,
+        },
         { payment_status: payment.status, status: 'refunded' },
       );
 
@@ -334,14 +373,16 @@ module.exports = async function webhookHandler(req, res) {
     }
 
     if (payment.status === 'rejected' || payment.status === 'cancelled') {
-      // Guarda de idempotência espelhando a do ramo 'approved': sem o
-      // `neq.approved` no filtro, uma notificação atrasada de rejeição/
-      // cancelamento (o MP reentrega por horas) rebaixava para 'failed' um
-      // pedido JÁ APROVADO — mantendo os download_tokens válidos e deixando o
-      // pedido pago invisível para o cliente e para o painel.
+      // Guarda de idempotência espelhando a do ramo 'approved': sem ela, uma
+      // notificação atrasada de rejeição/cancelamento (o MP reentrega por
+      // horas) rebaixava para 'failed' um pedido JÁ APROVADO — mantendo os
+      // download_tokens válidos e deixando o pedido pago invisível para o
+      // cliente e para o painel. Era `neq.approved`, que também pegava pedido
+      // estornado (M3): o boleto abandonado que vencia depois do reembolso
+      // virava o pedido para "Não concluído" e devolvia o uso do cupom.
       const demoted = await updateTable(
         'orders',
-        { id: `eq.${order.id}`, payment_status: 'neq.approved' },
+        { id: `eq.${order.id}`, payment_status: OPEN_PAYMENT_STATUS_FILTER },
         {
           payment_status: payment.status,
           payment_id: payment.id,
@@ -350,7 +391,7 @@ module.exports = async function webhookHandler(req, res) {
       );
 
       if (!Array.isArray(demoted) || demoted.length === 0) {
-        return ok(res, { message: 'Order already approved; ignoring stale notification' });
+        return ok(res, { message: 'Order already settled; ignoring stale notification' });
       }
 
       await recordEvent({

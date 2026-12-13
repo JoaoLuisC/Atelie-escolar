@@ -1,6 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { apiError, apiRequest, errorMessageOf, getApiBaseUrl, parseJson } from '../api';
+import {
+  INVALID_RESPONSE_MESSAGE,
+  apiError,
+  apiRequest,
+  errorMessageOf,
+  getApiBaseUrl,
+  parseJson,
+} from '../api';
 
 // ════════════════════════════════════════════════════════════════════
 // `src/utils/api.js` — item P4.2, e o guardião do que o P1 fechou.
@@ -41,20 +48,73 @@ describe('parseJson', () => {
     await expect(parseJson(resposta(body))).resolves.toEqual(body);
   });
 
-  it('corpo que não é objeto vira {}', async () => {
-    await expect(parseJson(resposta('texto'))).resolves.toEqual({});
-    await expect(parseJson(resposta(null))).resolves.toEqual({});
+  // B10: corpo ilegível NÃO é corpo vazio. Antes, `{}` virava "catálogo
+  // vazio" sem "tentar de novo" e o editor do painel carregava o padrão.
+  it('resposta OK com corpo que não é objeto lança "Resposta inválida"', async () => {
+    await expect(parseJson(resposta('texto'))).rejects.toThrow(INVALID_RESPONSE_MESSAGE);
+    await expect(parseJson(resposta(null))).rejects.toThrow(INVALID_RESPONSE_MESSAGE);
   });
 
-  it('JSON inválido não derruba a tela', async () => {
+  it('resposta OK com JSON truncado lança, em vez de fingir sucesso vazio', async () => {
     const quebrado = {
       ok: true,
       status: 200,
       json: async () => {
-        throw new Error('Unexpected token');
+        throw new SyntaxError('Unexpected end of JSON input');
       },
     };
-    await expect(parseJson(quebrado)).resolves.toEqual({});
+    await expect(parseJson(quebrado)).rejects.toThrow(INVALID_RESPONSE_MESSAGE);
+  });
+
+  it('204 e 205 não têm corpo: continuam valendo {}', async () => {
+    const semCorpo = (status) => ({
+      ok: true,
+      status,
+      json: async () => {
+        throw new SyntaxError('Unexpected end of JSON input');
+      },
+    });
+    await expect(parseJson(semCorpo(204))).resolves.toEqual({});
+    await expect(parseJson(semCorpo(205))).resolves.toEqual({});
+  });
+
+  it('5xx sem JSON vira envelope de erro com a mensagem do status — não o fallback de quem chamou', async () => {
+    const html = {
+      ok: false,
+      status: 502,
+      json: async () => {
+        throw new SyntaxError('Unexpected token <');
+      },
+    };
+    const data = await parseJson(html);
+    expect(data.success).toBe(false);
+    expect(data.error.code).toBe('SERVICE_UNAVAILABLE');
+    expect(data.error.message).toMatch(/erro 502/);
+    expect(apiError(data, 'Credenciais inválidas.').message).not.toBe('Credenciais inválidas.');
+  });
+
+  it('429 sem JSON vira RATE_LIMITED', async () => {
+    const data = await parseJson(resposta('texto', { ok: false, status: 429 }));
+    expect(data).toMatchObject({ success: false, error: { code: 'RATE_LIMITED' } });
+  });
+
+  it('4xx sem JSON fica com a mensagem de contexto de quem chamou', async () => {
+    const data = await parseJson(resposta(null, { ok: false, status: 400 }));
+    expect(data).toEqual({ success: false });
+    expect(apiError(data, 'Cupom inválido.').message).toBe('Cupom inválido.');
+  });
+
+  it('aborto no meio da leitura do corpo é relançado', async () => {
+    const abortado = {
+      ok: true,
+      status: 200,
+      json: async () => {
+        const erro = new Error('aborted');
+        erro.name = 'AbortError';
+        throw erro;
+      },
+    };
+    await expect(parseJson(abortado)).rejects.toMatchObject({ name: 'AbortError' });
   });
 });
 
@@ -143,6 +203,9 @@ describe('apiRequest', () => {
     });
 
     await expect(apiRequest('/products')).rejects.toThrow(/Tempo de resposta da API excedido/);
+    // Marcado por nome (regra A2): a publicação nas redes trata o estouro
+    // como "pode ter saído" (M31) sem comparar texto.
+    await expect(apiRequest('/products')).rejects.toMatchObject({ name: 'TimeoutError' });
   });
 
   it('cancelamento do CHAMADOR repassa o AbortError original', async () => {

@@ -15,6 +15,26 @@ const {
 const log = createLogger('products');
 
 /**
+ * Posição de cada produto em "mais vendidos" (1 = o que mais vendeu; empate e
+ * produto sem venda: o mais novo primeiro, como a lista já vinha).
+ *
+ * B36 (12/12/2026): a resposta publicava `soldCount`, a quantidade EXATA
+ * vendida por produto nos últimos 12 meses — com uma consulta por minuto, um
+ * concorrente estimava o faturamento de cada material. O catálogo só precisa
+ * ORDENAR, então sai só a posição. É a mesma regra da migration
+ * 20260813000001_best_sellers_aggregate.sql: o número fica no servidor.
+ */
+function buildSalesRank(rows, soldCountByProduct) {
+  const sold = (row) => soldCountByProduct.get(String(row.id)) || 0;
+  const ranked = [...rows].sort(
+    (a, b) =>
+      sold(b) - sold(a) ||
+      new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime(),
+  );
+  return new Map(ranked.map((row, index) => [String(row.id), index + 1]));
+}
+
+/**
  * API: Listar produtos disponíveis
  * GET /api/products
  */
@@ -67,6 +87,7 @@ module.exports = async function productsHandler(req, res) {
         .filter((category) => isPresentableCategoryName(category.name))
         .map((category) => [String(category.id), category]),
     );
+    const salesRankById = buildSalesRank(productsRows, soldCountByProduct);
 
     const products = productsRows.map((row) => {
       const images = Array.isArray(row.images) ? row.images : [];
@@ -93,7 +114,7 @@ module.exports = async function productsHandler(req, res) {
         paperType: row.paper_type || '',
         kitItems: Array.isArray(row.kit_items) ? row.kit_items : [],
         panelSizes: Array.isArray(row.panel_sizes) ? row.panel_sizes : [],
-        soldCount: soldCountByProduct.get(String(row.id)) || 0,
+        salesRank: salesRankById.get(String(row.id)),
         createdAt: row.created_at,
         updatedAt: row.updated_at,
       };

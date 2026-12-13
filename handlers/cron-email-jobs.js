@@ -3,7 +3,12 @@ const {
   getSupabaseConfig,
   serviceRoleHelpers: { getTableRow, insertIntoTable, listTableRows, updateTable },
 } = require('../lib/supabase');
-const { sendEmail } = require('../lib/email-sender');
+const { MARKETING_KINDS, sendEmail } = require('../lib/email-sender');
+const {
+  ANONYMIZED_EMAIL_DOMAIN,
+  checkSuppression,
+  isAnonymizedEmail,
+} = require('../lib/email-suppression');
 const { forEachWithConcurrency } = require('../lib/concurrency');
 const { ERROR_CODES, fail, guardMethod, ok } = require('../lib/http');
 const { createLogger } = require('../lib/logger');
@@ -28,6 +33,7 @@ const {
  * - ABANDONED_CART_FIRST_HOURS   (default 1h)
  * - ABANDONED_CART_SECOND_HOURS  (default 24h)
  * - REACTIVATION_DAYS_MIN/MAX    (default 90 / 180)
+ * - MARKETING_DAILY_EMAIL_BUDGET (default 60 e-mails de marketing por 24h)
  *
  * Autenticação:
  * - Cabeçalho `X-Cron-Secret` deve bater com `CRON_SECRET` env
@@ -58,6 +64,34 @@ const MAX_PER_RUN = 100;
 // NÃO subir sem confirmar o limite de conexões simultâneas do provedor —
 // estourá-lo troca "lento" por "bloqueado".
 const EMAIL_CONCURRENCY = Number(process.env.EMAIL_SEND_CONCURRENCY) || 5;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+// Orçamento diário de MARKETING, separado do transacional (achado M15). O
+// plano Free do Resend manda 100 e-mails por dia no total; sem teto, uma
+// rodada de lembretes (ou um abuso de /api/abandoned-cart) gastava a cota e
+// barrava a confirmação de pedido e o código de login do painel. Conta os
+// envios de marketing das últimas 24h e para de mandar marketing ao chegar
+// no teto. Configurável por env; 0 desliga o marketing automático.
+function readMarketingBudget() {
+  const parsed = Number.parseInt(String(process.env.MARKETING_DAILY_EMAIL_BUDGET ?? ''), 10);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : 60;
+}
+
+// No máximo 1 lembrete de carrinho por e-mail, por etapa, nesta janela
+// (achado M15). O dedup do envio é por carrinho, e qualquer um cria
+// carrinhos com o e-mail de outra pessoa em /api/abandoned-cart.
+const CART_REMINDER_COOLDOWN_MS = 7 * DAY_MS;
+
+// Ids de produto do carrinho vêm do navegador: só UUID vai para o `in.(...)`
+// (um valor fora do formato faria o PostgREST responder 400 e derrubar o job).
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const PRODUCT_LOOKUP_CHUNK = 100;
+
+// Pedidos de quem excluiu a conta têm o e-mail trocado por
+// `deleted-<hash>@anonimizado.local` e continuam `approved` (achado M19).
+// Ficam fora das consultas do cron; `*` é o curinga do LIKE no PostgREST.
+const ANONYMIZED_LIKE = `*@${ANONYMIZED_EMAIL_DOMAIN}`;
 
 function isAuthorized(req) {
   const expected = String(process.env.CRON_SECRET || '').trim();
@@ -108,6 +142,9 @@ function isAuthorized(req) {
 // O QUE **NÃO** MUDA, EM NENHUMA DAS DUAS BASES:
 //   • `unsubscribed_at` é bloqueio ABSOLUTO. Oposição do titular (art. 18, §2º)
 //     vale contra qualquer base, inclusive contrato. Quem pediu para sair, sai.
+//     E continua fora depois que a purga apaga a linha: o hash do endereço
+//     fica em `email_suppressions` (lib/email-suppression.js, achado G5), e os
+//     dois portões o consultam ANTES de criar contato ou enviar.
 //   • Fail-closed: leitura que falha, linha ausente onde deveria haver, coluna
 //     vazia ⇒ NÃO ENVIA. E-mail enviado não tem rollback.
 //   • Todo envio sai com `unsubscribe_token` real (regra D2). O fallback
@@ -293,10 +330,27 @@ async function resolveContractRecipient(email) {
   return { allowed: true, token: ensured.token, reason: 'contract' };
 }
 
+/**
+ * Bloqueios que valem para QUALQUER base, antes de olhar `email_subscribers`:
+ *  • endereço anonimizado pela exclusão de conta (achado M19) — não é de
+ *    ninguém, e o portão contratual criaria um contato para ele;
+ *  • lista de supressão (achado G5) — quem saiu continua fora depois que a
+ *    purga apaga a linha. Leitura falhando = não envia.
+ */
+async function checkRecipientBlocks(normalized) {
+  if (isAnonymizedEmail(normalized)) return deny('anonymized');
+  const suppression = await checkSuppression(normalized);
+  if (!suppression.ok) return deny('lookup_failed');
+  if (suppression.suppressed) return deny('suppressed');
+  return null;
+}
+
 /** Pós-compra e reativação de comprador: base contratual. */
 async function loadContractRecipient(email) {
   const normalized = normalizeEmail(email);
   if (!normalized) return deny('no_email');
+  const blocked = await checkRecipientBlocks(normalized);
+  if (blocked) return blocked;
   return resolveContractRecipient(normalized);
 }
 
@@ -316,6 +370,8 @@ async function loadContractRecipient(email) {
 async function loadAbandonedCartRecipient(email) {
   const normalized = normalizeEmail(email);
   if (!normalized) return deny('no_email');
+  const blocked = await checkRecipientBlocks(normalized);
+  if (blocked) return blocked;
 
   const consent = await loadMarketingConsent(normalized);
   if (consent.allowed) return consent;
@@ -340,7 +396,10 @@ async function loadAbandonedCartRecipient(email) {
 // cron — foi exatamente assim que a regressão do M1 passou despercebida.
 // Vocabulário de motivos: no_email, not_subscribed, not_confirmed,
 // unsubscribed, no_unsubscribe_token, lookup_failed, order_lookup_failed,
-// contact_row_failed.
+// contact_row_failed, suppressed (lista de supressão, G5), anonymized (conta
+// excluída, M19), recent_reminder e daily_budget (tetos do M15),
+// catalog_lookup_failed e error (falha de um item que não derruba os outros,
+// M18).
 function newBlockTally() {
   return {};
 }
@@ -349,10 +408,226 @@ function tallyBlock(tally, reason) {
   tally[reason] = (tally[reason] || 0) + 1;
 }
 
+/**
+ * Orçamento de envios de marketing da rodada. `take()` reserva um envio
+ * ANTES de mandar (os envios correm em paralelo, então contar depois deixaria
+ * passar do teto); `giveBack()` devolve a reserva quando o envio não saiu.
+ */
+function createBudget(limit, remaining, { lookupFailed = false } = {}) {
+  let restante = Math.max(0, remaining);
+  return {
+    take() {
+      if (restante <= 0) return false;
+      restante -= 1;
+      return true;
+    },
+    giveBack() {
+      restante += 1;
+    },
+    exhausted() {
+      return restante <= 0;
+    },
+    report() {
+      return { limit, remaining: restante, ...(lookupFailed ? { lookupFailed: true } : {}) };
+    },
+  };
+}
+
+/**
+ * Quantos e-mails de marketing ainda cabem nas próximas 24h. Leitura falhando
+ * = orçamento zero nesta rodada (falha fechada: a cota protege os e-mails
+ * transacionais, que são os que não podem faltar).
+ */
+async function loadMarketingBudget() {
+  const limit = readMarketingBudget();
+  const kinds = [...(MARKETING_KINDS || [])];
+  if (limit <= 0 || kinds.length === 0) return createBudget(limit, 0);
+  try {
+    const sentToday = await listTableRows('email_sent_log', {
+      select: 'id',
+      filters: [
+        { column: 'kind', operator: 'in', value: `(${kinds.join(',')})` },
+        { column: 'status', value: 'sent' },
+        { column: 'sent_at', operator: 'gte', value: new Date(Date.now() - DAY_MS).toISOString() },
+      ],
+      limit,
+    });
+    const used = Array.isArray(sentToday) ? sentToday.length : 0;
+    return createBudget(limit, limit - used);
+  } catch (error) {
+    log.warn('orcamento_indisponivel', { reason: error?.message || String(error) });
+    return createBudget(limit, 0, { lookupFailed: true });
+  }
+}
+
+/** Envia dentro do orçamento; a reserva volta se o e-mail não saiu. */
+async function sendWithinBudget(budget, params) {
+  if (!budget.take()) return { sent: false, reason: 'daily_budget' };
+  let result;
+  try {
+    result = await sendEmail(params);
+    return result;
+  } finally {
+    if (!result?.sent) budget.giveBack();
+  }
+}
+
+/** Registra o motivo de um envio que não saiu por limite desta rodada. */
+function tallySendOutcome(tally, result) {
+  if (result?.reason === 'daily_budget') tallyBlock(tally, 'daily_budget');
+}
+
+/**
+ * Executa o trabalho de UM destinatário. Uma exceção (consulta que falhou,
+ * dado inesperado) vira `error` no relatório e não impede os outros envios da
+ * rodada (achado M18: um produto sem categoria derrubava o cron inteiro).
+ */
+async function guarded(tally, context, fn) {
+  try {
+    await fn();
+  } catch (error) {
+    tallyBlock(tally, 'error');
+    log.warn('item_falhou', { ...context, reason: error?.message || String(error) });
+  }
+}
+
 // ════════════════════════════════════════════════════════════════════
 // JOB 1: Carrinho abandonado (1h e 24h)
 // ════════════════════════════════════════════════════════════════════
-async function processAbandonedCarts() {
+
+/**
+ * Produtos ativos citados nos carrinhos, por id, numa consulta por lote.
+ *
+ * Achado M15: os itens do e-mail vinham do JSON enviado pelo navegador para
+ * /api/abandoned-cart — nome e preço que qualquer um escrevia, com a marca da
+ * loja em volta (caminho para phishing). Agora o e-mail usa nome e preço do
+ * CATÁLOGO, e item que não existe ou está pausado simplesmente não aparece.
+ *
+ * @returns {Promise<Map<string, object>|null>} null quando a leitura falhou
+ */
+async function loadCartProducts(carts) {
+  const ids = new Set();
+  for (const cart of carts) {
+    for (const item of Array.isArray(cart.items) ? cart.items : []) {
+      const id = String(item?.productId ?? '').trim();
+      if (UUID_RE.test(id)) ids.add(id.toLowerCase());
+    }
+  }
+
+  const byId = new Map();
+  const list = [...ids];
+  try {
+    for (let start = 0; start < list.length; start += PRODUCT_LOOKUP_CHUNK) {
+      const chunk = list.slice(start, start + PRODUCT_LOOKUP_CHUNK);
+      const rows = await listTableRows('products', {
+        select: 'id,name,price,active',
+        filters: [{ column: 'id', operator: 'in', value: `(${chunk.join(',')})` }],
+      });
+      for (const product of rows || []) {
+        if (product.active === false) continue;
+        byId.set(String(product.id).toLowerCase(), product);
+      }
+    }
+    return byId;
+  } catch (error) {
+    log.warn('catalogo_indisponivel', { reason: error?.message || String(error) });
+    return null;
+  }
+}
+
+/** Itens do e-mail de carrinho, montados SÓ com dados do catálogo. */
+function cartItemsFromCatalog(cart, productsById) {
+  const seen = new Set();
+  const items = [];
+  for (const item of Array.isArray(cart.items) ? cart.items : []) {
+    const id = String(item?.productId ?? '')
+      .trim()
+      .toLowerCase();
+    const product = productsById.get(id);
+    if (!product || seen.has(id)) continue;
+    seen.add(id);
+    items.push({ productId: String(product.id), name: product.name, price: product.price });
+  }
+  return items;
+}
+
+/**
+ * Este endereço já recebeu um lembrete DESTA etapa nos últimos 7 dias?
+ * Teto por destinatário (achado M15): o dedup do envio é por carrinho, e
+ * carrinho qualquer um cria. Leitura falhando = trata como "já recebeu".
+ */
+async function remindedRecently(email, kind) {
+  try {
+    const row = await getTableRow('email_sent_log', {
+      select: 'id',
+      filters: [
+        { column: 'email', value: normalizeEmail(email) },
+        { column: 'kind', value: kind },
+        { column: 'status', operator: 'in', value: '(sent,queued)' },
+        {
+          column: 'created_at',
+          operator: 'gte',
+          value: new Date(Date.now() - CART_REMINDER_COOLDOWN_MS).toISOString(),
+        },
+      ],
+    });
+    return { ok: true, recent: Boolean(row) };
+  } catch {
+    return { ok: false, recent: true };
+  }
+}
+
+/**
+ * Um lembrete de carrinho, da decisão ao envio. Devolve `true` se o e-mail
+ * saiu. Os descartes baratos vêm ANTES do portão: carrinho sem item do
+ * catálogo não gera e-mail, então não vale gastar consulta de pedido — nem
+ * criar registro de contato — para quem não seria contatado de todo jeito.
+ */
+async function sendCartReminder({ cart, step, kind, productsById, budget, results }) {
+  const items = cartItemsFromCatalog(cart, productsById);
+  if (items.length === 0) {
+    results.skipped += 1;
+    return false;
+  }
+  // Sem orçamento, nem consulta o portão (economiza as leituras).
+  if (budget.exhausted()) {
+    tallyBlock(results.blocked, 'daily_budget');
+    return false;
+  }
+
+  // O e-mail deste carrinho veio de uma escrita PÚBLICA (/api/abandoned-cart),
+  // sem nenhuma prova de posse. É justamente aqui que a licença precisa ser
+  // provada: opt-in confirmado OU pedido aprovado com o mesmo endereço.
+  const consent = await loadAbandonedCartRecipient(cart.email);
+  if (!consent.allowed) {
+    tallyBlock(results.blocked, consent.reason);
+    return false;
+  }
+
+  const recent = await remindedRecently(cart.email, kind);
+  if (!recent.ok) {
+    tallyBlock(results.blocked, 'lookup_failed');
+    return false;
+  }
+  if (recent.recent) {
+    tallyBlock(results.blocked, 'recent_reminder');
+    return false;
+  }
+
+  const { subject, html } = abandonedCart({ items, step });
+  const result = await sendWithinBudget(budget, {
+    to: cart.email,
+    subject,
+    html,
+    kind,
+    entityId: String(cart.id),
+    unsubscribeToken: consent.token,
+  });
+  tallySendOutcome(results.blocked, result);
+  return result.sent === true;
+}
+
+async function processAbandonedCarts(budget) {
   // `blocked` separa "não enviei porque não há licença para falar com este
   // endereço" de "não enviei porque o carrinho já foi recuperado / está vazio".
   // São diagnósticos diferentes: o primeiro é o portão do M1 funcionando
@@ -364,63 +639,51 @@ async function processAbandonedCarts() {
   ).toISOString();
   const firstWindowEnd = new Date(Date.now() - ABANDONED_FIRST_H * 60 * 60 * 1000).toISOString();
 
-  // Candidatos a primeiro lembrete: criados há 1-2h, sem recovered_at,
-  // sem reminder enviado, items não vazio.
+  // Candidatos a primeiro lembrete: atualizados há 1-2h, sem recovered_at e
+  // sem lembrete enviado. Os dois `is.null` vão na CONSULTA (e não só no
+  // laço): com o `limit`, carrinho já recuperado ocupava a vaga de um
+  // lembrete legítimo (achado M15).
   const firstCandidates = await listTableRows('abandoned_carts', {
     select: 'id,email,items,total_amount,recovered_at,reminder_sent_at,created_at,updated_at',
     filters: [
       { column: 'updated_at', operator: 'gte', value: firstWindowStart },
       { column: 'updated_at', operator: 'lt', value: firstWindowEnd },
+      { column: 'recovered_at', operator: 'is', value: 'null' },
+      { column: 'reminder_sent_at', operator: 'is', value: 'null' },
     ],
     orderBy: 'updated_at',
     ascending: true,
     limit: MAX_PER_RUN,
   });
 
-  await forEachWithConcurrency(firstCandidates, EMAIL_CONCURRENCY, async (cart) => {
-    if (cart.recovered_at || cart.reminder_sent_at) {
-      results.skipped += 1;
-      return;
-    }
-    // Descartes baratos ANTES do portão: um carrinho sem itens não gera e-mail
-    // nenhum, então não vale gastar consulta de pedido — nem criar registro de
-    // contato — para um destinatário que não seria contatado de todo jeito.
-    const items = Array.isArray(cart.items) ? cart.items : [];
-    if (items.length === 0) {
-      results.skipped += 1;
-      return;
-    }
-
-    // O e-mail deste carrinho veio de uma escrita PÚBLICA (/api/abandoned-cart),
-    // sem nenhuma prova de posse. É justamente aqui que a licença precisa ser
-    // provada: opt-in confirmado OU pedido aprovado com o mesmo endereço.
-    const consent = await loadAbandonedCartRecipient(cart.email);
-    if (!consent.allowed) {
-      tallyBlock(results.blocked, consent.reason);
-      return;
-    }
-
-    const unsubToken = consent.token;
-    const { subject, html } = abandonedCart({ items, step: '1h' });
-    const result = await sendEmail({
-      to: cart.email,
-      subject,
-      html,
-      kind: 'abandoned_cart_1h',
-      entityId: String(cart.id),
-      unsubscribeToken: unsubToken,
-    });
-    if (result.sent) {
+  const firstProducts = await loadCartProducts(firstCandidates);
+  await forEachWithConcurrency(firstCandidates, EMAIL_CONCURRENCY, (cart) =>
+    guarded(results.blocked, { job: 'abandoned_cart_1h', cartId: cart.id }, async () => {
+      if (cart.recovered_at || cart.reminder_sent_at) {
+        results.skipped += 1;
+        return;
+      }
+      if (!firstProducts) {
+        tallyBlock(results.blocked, 'catalog_lookup_failed');
+        return;
+      }
+      const sent = await sendCartReminder({
+        cart,
+        step: '1h',
+        kind: 'abandoned_cart_1h',
+        productsById: firstProducts,
+        budget,
+        results,
+      });
+      if (!sent) return;
       results.firstReminder += 1;
       await updateTable(
         'abandoned_carts',
         { id: `eq.${cart.id}` },
-        {
-          reminder_sent_at: new Date().toISOString(),
-        },
+        { reminder_sent_at: new Date().toISOString() },
       );
-    }
-  });
+    }),
+  );
 
   // Segundo lembrete: 24h+ e o primeiro já foi
   const secondWindowStart = new Date(
@@ -433,40 +696,35 @@ async function processAbandonedCarts() {
     filters: [
       { column: 'reminder_sent_at', operator: 'gte', value: secondWindowStart },
       { column: 'reminder_sent_at', operator: 'lt', value: secondWindowEnd },
+      { column: 'recovered_at', operator: 'is', value: 'null' },
     ],
     orderBy: 'reminder_sent_at',
     ascending: true,
     limit: MAX_PER_RUN,
   });
 
-  await forEachWithConcurrency(secondCandidates, EMAIL_CONCURRENCY, async (cart) => {
-    if (cart.recovered_at) {
-      results.skipped += 1;
-      return;
-    }
-    const items = Array.isArray(cart.items) ? cart.items : [];
-    if (items.length === 0) {
-      results.skipped += 1;
-      return;
-    }
-    const consent = await loadAbandonedCartRecipient(cart.email);
-    if (!consent.allowed) {
-      tallyBlock(results.blocked, consent.reason);
-      return;
-    }
-
-    const unsubToken = consent.token;
-    const { subject, html } = abandonedCart({ items, step: '24h' });
-    const result = await sendEmail({
-      to: cart.email,
-      subject,
-      html,
-      kind: 'abandoned_cart_24h',
-      entityId: String(cart.id),
-      unsubscribeToken: unsubToken,
-    });
-    if (result.sent) results.secondReminder += 1;
-  });
+  const secondProducts = await loadCartProducts(secondCandidates);
+  await forEachWithConcurrency(secondCandidates, EMAIL_CONCURRENCY, (cart) =>
+    guarded(results.blocked, { job: 'abandoned_cart_24h', cartId: cart.id }, async () => {
+      if (cart.recovered_at) {
+        results.skipped += 1;
+        return;
+      }
+      if (!secondProducts) {
+        tallyBlock(results.blocked, 'catalog_lookup_failed');
+        return;
+      }
+      const sent = await sendCartReminder({
+        cart,
+        step: '24h',
+        kind: 'abandoned_cart_24h',
+        productsById: secondProducts,
+        budget,
+        results,
+      });
+      if (sent) results.secondReminder += 1;
+    }),
+  );
 
   return results;
 }
@@ -496,7 +754,18 @@ async function inferCategoryAndSuggestions(items) {
     select: 'id,slug,category_id',
     filters: [{ column: 'id', operator: 'in', value: `(${productIds.join(',')})` }],
   });
-  const categoryIds = [...new Set(products.map((p) => String(p.category_id)).filter(Boolean))];
+  // Achado M18: `String(null)` é `'null'`, que passava pelo filter(Boolean) e
+  // virava `categories?id=eq.null` — 400 do PostgREST para produto sem
+  // categoria (de professora, ou de categoria apagada com `set null`). O
+  // filtro vem ANTES da conversão.
+  const categoryIds = [
+    ...new Set(
+      products
+        .map((p) => p.category_id)
+        .filter(Boolean)
+        .map(String),
+    ),
+  ];
   if (categoryIds.length === 0) return { category: null, suggestions: [] };
 
   const [primaryCategoryId] = categoryIds;
@@ -524,9 +793,9 @@ async function inferCategoryAndSuggestions(items) {
   };
 }
 
-async function processPostPurchaseStep({ daysAgo, kind, templateFn, lookbackHours = 25 }) {
+async function processPostPurchaseStep({ daysAgo, kind, templateFn, budget, lookbackHours = 25 }) {
   // Janela: pedidos aprovados há ~daysAgo dias, com tolerância de algumas horas
-  const targetMs = daysAgo * 24 * 60 * 60 * 1000;
+  const targetMs = daysAgo * DAY_MS;
   const windowEnd = new Date(Date.now() - targetMs).toISOString();
   const windowStart = new Date(
     Date.now() - targetMs - lookbackHours * 60 * 60 * 1000,
@@ -538,6 +807,8 @@ async function processPostPurchaseStep({ daysAgo, kind, templateFn, lookbackHour
       { column: 'payment_status', value: 'approved' },
       { column: 'completed_at', operator: 'gte', value: windowStart },
       { column: 'completed_at', operator: 'lt', value: windowEnd },
+      // Pedido de conta excluída (achado M19) não entra na sequência.
+      { column: 'customer_email', operator: 'not.like', value: ANONYMIZED_LIKE },
     ],
     orderBy: 'completed_at',
     ascending: true,
@@ -546,61 +817,77 @@ async function processPostPurchaseStep({ daysAgo, kind, templateFn, lookbackHour
 
   let sent = 0;
   const blocked = newBlockTally();
-  await forEachWithConcurrency(orders, EMAIL_CONCURRENCY, async (order) => {
-    // BASE CONTRATUAL, e ela já está provada aqui: a query acima filtra
-    // `payment_status = 'approved'`, então todo `order` deste laço É um pedido
-    // pago daquele endereço. Não há segunda consulta a `orders` — o portão só
-    // precisa resolver oposição do titular e token de descadastro.
-    // Exigir opt-in de newsletter neste ponto foi o que matou a sequência
-    // inteira: ninguém inscreve o comprador em `email_subscribers` na compra.
-    const consent = await loadContractRecipient(order.customer_email);
-    if (!consent.allowed) {
-      tallyBlock(blocked, consent.reason);
-      return;
-    }
+  await forEachWithConcurrency(orders, EMAIL_CONCURRENCY, (order) =>
+    guarded(blocked, { job: kind, orderId: order.id }, async () => {
+      // BASE CONTRATUAL, e ela já está provada aqui: a query acima filtra
+      // `payment_status = 'approved'`, então todo `order` deste laço É um pedido
+      // pago daquele endereço. Não há segunda consulta a `orders` — o portão só
+      // precisa resolver oposição do titular e token de descadastro.
+      // Exigir opt-in de newsletter neste ponto foi o que matou a sequência
+      // inteira: ninguém inscreve o comprador em `email_subscribers` na compra.
+      // Sem orçamento, nem passa pelo portão (que pode criar o registro de
+      // contato) nem monta o e-mail.
+      if (budget.exhausted()) {
+        tallyBlock(blocked, 'daily_budget');
+        return;
+      }
+      const consent = await loadContractRecipient(order.customer_email);
+      if (!consent.allowed) {
+        tallyBlock(blocked, consent.reason);
+        return;
+      }
 
-    const items = await loadOrderItems(order.id);
-    const { category, suggestions } = await inferCategoryAndSuggestions(items);
+      const items = await loadOrderItems(order.id);
+      const { category, suggestions } = await inferCategoryAndSuggestions(items);
 
-    let payload;
-    if (kind === 'post_purchase_d3') {
-      payload = templateFn({ orderId: order.order_code, customerName: order.customer_name, items });
-    } else if (kind === 'post_purchase_d15') {
-      payload = templateFn({ customerName: order.customer_name, category, suggestions });
-    } else if (kind === 'post_purchase_d45') {
-      payload = templateFn({
-        customerName: order.customer_name,
-        category,
-        newProducts: suggestions,
+      let payload;
+      if (kind === 'post_purchase_d3') {
+        payload = templateFn({
+          orderId: order.order_code,
+          customerName: order.customer_name,
+          items,
+        });
+      } else if (kind === 'post_purchase_d15') {
+        payload = templateFn({ customerName: order.customer_name, category, suggestions });
+      } else if (kind === 'post_purchase_d45') {
+        payload = templateFn({
+          customerName: order.customer_name,
+          category,
+          newProducts: suggestions,
+        });
+      } else {
+        return;
+      }
+
+      const result = await sendWithinBudget(budget, {
+        to: order.customer_email,
+        subject: payload.subject,
+        html: payload.html,
+        kind,
+        entityId: String(order.id),
+        unsubscribeToken: consent.token,
       });
-    } else {
-      return;
-    }
-
-    const unsubToken = consent.token;
-    const result = await sendEmail({
-      to: order.customer_email,
-      subject: payload.subject,
-      html: payload.html,
-      kind,
-      entityId: String(order.id),
-      unsubscribeToken: unsubToken,
-    });
-    if (result.sent) sent += 1;
-  });
+      tallySendOutcome(blocked, result);
+      if (result.sent) sent += 1;
+    }),
+  );
   return { sent, blocked };
 }
 
 // ════════════════════════════════════════════════════════════════════
 // JOB 3: Reativação 90 dias (regra D8 — nunca 180+)
 // ════════════════════════════════════════════════════════════════════
-async function processReactivation() {
+async function processReactivation(budget) {
   // Pega TODOS os emails distintos de pedidos aprovados. Para cada um,
   // calcula daysSince do último pedido. Envia se estiver na janela
   // [REACTIVATION_MIN, REACTIVATION_MAX).
   const recentOrders = await listTableRows('orders', {
     select: 'customer_email,customer_name,completed_at',
-    filters: [{ column: 'payment_status', value: 'approved' }],
+    filters: [
+      { column: 'payment_status', value: 'approved' },
+      // Pedido de conta excluída (achado M19) não conta como "cliente".
+      { column: 'customer_email', operator: 'not.like', value: ANONYMIZED_LIKE },
+    ],
     orderBy: 'completed_at',
     ascending: false,
     limit: 5000,
@@ -628,42 +915,46 @@ async function processReactivation() {
   // fora é reprocessado na próxima hora dentro do mesmo mês (idempotente).
   const elegiveis = [...lastByEmail]
     .filter(([, lastOrder]) => {
-      const days = Math.floor(
-        (Date.now() - new Date(lastOrder.completed_at).getTime()) / (24 * 60 * 60 * 1000),
-      );
+      const days = Math.floor((Date.now() - new Date(lastOrder.completed_at).getTime()) / DAY_MS);
       return days >= REACTIVATION_MIN && days < REACTIVATION_MAX;
     })
     .slice(0, MAX_PER_RUN);
 
-  await forEachWithConcurrency(elegiveis, EMAIL_CONCURRENCY, async ([email, lastOrder]) => {
-    // Também base contratual: `lastByEmail` é construído SÓ com pedidos
-    // `payment_status = 'approved'`, então todo endereço deste laço comprou.
-    // Reativação de quem se inscreveu na newsletter e nunca comprou é outra
-    // coisa (prospecção, exige opt-in) e não passa por aqui — não há pedido,
-    // logo o e-mail nem entra em `lastByEmail`.
-    const consent = await loadContractRecipient(email);
-    if (!consent.allowed) {
-      tallyBlock(blocked, consent.reason);
-      return;
-    }
+  await forEachWithConcurrency(elegiveis, EMAIL_CONCURRENCY, ([email, lastOrder]) =>
+    guarded(blocked, { job: 'reactivation_90d' }, async () => {
+      // Também base contratual: `lastByEmail` é construído SÓ com pedidos
+      // `payment_status = 'approved'`, então todo endereço deste laço comprou.
+      // Reativação de quem se inscreveu na newsletter e nunca comprou é outra
+      // coisa (prospecção, exige opt-in) e não passa por aqui — não há pedido,
+      // logo o e-mail nem entra em `lastByEmail`.
+      if (budget.exhausted()) {
+        tallyBlock(blocked, 'daily_budget');
+        return;
+      }
+      const consent = await loadContractRecipient(email);
+      if (!consent.allowed) {
+        tallyBlock(blocked, consent.reason);
+        return;
+      }
 
-    const { subject, html } = reactivation90({
-      customerName: lastOrder.customer_name,
-      couponCode,
-      discountPct,
-    });
-    const unsubToken = consent.token;
-    const result = await sendEmail({
-      to: email,
-      subject,
-      html,
-      kind: 'reactivation_90d',
-      // entityId = bucket de janela (mês) — garante reativação só 1x por mês
-      entityId: `${new Date().toISOString().slice(0, 7)}`,
-      unsubscribeToken: unsubToken,
-    });
-    if (result.sent) sent += 1;
-  });
+      const { subject, html } = reactivation90({
+        customerName: lastOrder.customer_name,
+        couponCode,
+        discountPct,
+      });
+      const result = await sendWithinBudget(budget, {
+        to: email,
+        subject,
+        html,
+        kind: 'reactivation_90d',
+        // entityId = bucket de janela (mês) — garante reativação só 1x por mês
+        entityId: `${new Date().toISOString().slice(0, 7)}`,
+        unsubscribeToken: consent.token,
+      });
+      tallySendOutcome(blocked, result);
+      if (result.sent) sent += 1;
+    }),
+  );
   return { sent, blocked };
 }
 
@@ -687,23 +978,29 @@ module.exports = async function cronEmailJobsHandler(req, res) {
 
   try {
     const start = Date.now();
-    const abandoned = await processAbandonedCarts();
+    // Um orçamento para a rodada inteira: os quatro jobs disputam a mesma
+    // cota diária de marketing, na ordem em que rodam.
+    const budget = await loadMarketingBudget();
+    const abandoned = await processAbandonedCarts(budget);
     const d3 = await processPostPurchaseStep({
       daysAgo: 3,
       kind: 'post_purchase_d3',
       templateFn: postPurchaseD3,
+      budget,
     });
     const d15 = await processPostPurchaseStep({
       daysAgo: 15,
       kind: 'post_purchase_d15',
       templateFn: postPurchaseD15,
+      budget,
     });
     const d45 = await processPostPurchaseStep({
       daysAgo: 45,
       kind: 'post_purchase_d45',
       templateFn: postPurchaseD45,
+      budget,
     });
-    const reactivation = await processReactivation();
+    const reactivation = await processReactivation(budget);
 
     const elapsedMs = Date.now() - start;
     // d3/d15/d45/reactivation passaram de número para { sent, blocked }. Nada
@@ -716,6 +1013,7 @@ module.exports = async function cronEmailJobsHandler(req, res) {
       abandoned,
       postPurchase: { d3, d15, d45 },
       reactivation,
+      marketingBudget: budget.report(),
     };
     // O relatório JÁ é o contexto: emitir os campos soltos (e não uma string
     // com JSON dentro) é o que permite filtrar "rodadas em que reactivation > 0"

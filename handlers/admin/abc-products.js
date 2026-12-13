@@ -1,6 +1,7 @@
 const { ensureStoreSession } = require('../../lib/admin-session');
 const {
   getSupabaseConfig,
+  listTableRowsInChunks,
   serviceRoleHelpers: { listTableRows },
 } = require('../../lib/supabase');
 const { getSellerScope, loadSellerProductIds, scopeItemRows } = require('../../lib/seller-scope');
@@ -61,22 +62,24 @@ async function loadApprovedOrderIds(sinceIso) {
   return rows.map((row) => String(row.id));
 }
 
+// Os ids vão em lotes pequenos (`listTableRowsInChunks`): a lista inteira num
+// `in.(...)` só passava de 30 KB de URL com mil pedidos, o gateway recusava e
+// a aba mostrava "Erro ao gerar Curva ABC de produtos." (M27).
 async function loadOrderItems(orderIds) {
   if (orderIds.length === 0) return [];
-  return listTableRows('order_items', {
+  return listTableRowsInChunks(listTableRows, 'order_items', 'order_id', orderIds, {
     select: 'order_id,product_id,product_name,unit_price,quantity,total_price',
-    filters: [{ column: 'order_id', operator: 'in', value: `(${orderIds.join(',')})` }],
     limit: 50000,
   });
 }
 
 async function loadProducts(productIds, categoryFilter) {
   if (productIds.length === 0) return [];
-  const filters = [{ column: 'id', operator: 'in', value: `(${productIds.join(',')})` }];
+  const filters = [];
   if (categoryFilter) {
     filters.push({ column: 'category_id', value: categoryFilter });
   }
-  return listTableRows('products', {
+  return listTableRowsInChunks(listTableRows, 'products', 'id', productIds, {
     select: 'id,name,category_id,active',
     filters,
     limit: 10000,

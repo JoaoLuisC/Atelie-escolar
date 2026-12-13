@@ -1,13 +1,13 @@
 const {
   getCustomerSessionFromRequest,
-  setCustomerSessionCookie,
+  renewCustomerSessionCookie,
 } = require('../lib/customer-session');
 const {
   getSupabaseConfig,
   serviceRoleHelpers: { getTableRow, updateTable },
 } = require('../lib/supabase');
 const { enforceRateLimit } = require('../lib/rate-limit');
-const { ERROR_CODES, fail, guardMethod, ok } = require('../lib/http');
+const { ERROR_CODES, fail, guardMethod, ok, setCachePolicy } = require('../lib/http');
 const { createLogger } = require('../lib/logger');
 const { parse } = require('../validation');
 const { profileUpdateSchema } = require('../validation/customer.schemas');
@@ -25,6 +25,8 @@ const PROFILE_LIMIT = Object.freeze({
 module.exports = async function meProfileHandler(req, res) {
   // Ordem da regra A3: método → rate limit → autenticação → schema → try.
   if (guardMethod(req, res, ['GET', 'PUT'])) return;
+  // Dados pessoais: nada de cache de disco no navegador compartilhado (B3).
+  setCachePolicy(res, 'sensitive');
   const gate = await enforceRateLimit(req, res, PROFILE_LIMIT);
   if (gate.blocked) return;
   const session = getCustomerSessionFromRequest(req);
@@ -40,6 +42,18 @@ module.exports = async function meProfileHandler(req, res) {
       status: 500,
       code: ERROR_CODES.INTERNAL_ERROR,
       message: 'Serviço indisponível.',
+    });
+  }
+
+  // Sessão provisória do checkout (e-mail ainda não confirmado): serve para
+  // pagar e baixar, não para ler ou mexer no perfil. Ninguém provou ainda que
+  // é dono do e-mail (G4 da revisão de 12/12).
+  if (session.pending) {
+    if (req.method === 'GET') return ok(res, { user: session });
+    return fail(res, {
+      status: 403,
+      code: ERROR_CODES.FORBIDDEN,
+      message: 'Confirme seu e-mail pelo link que enviamos para alterar seu perfil.',
     });
   }
 
@@ -76,7 +90,9 @@ module.exports = async function meProfileHandler(req, res) {
       });
     }
     const user = { ...session, name };
-    setCustomerSessionCookie(res, user);
+    // Só troca o nome no cookie: validade e início da sessão ficam os do
+    // login (M8 — antes cada PUT dava mais um TTL inteiro à sessão).
+    renewCustomerSessionCookie(req, res, { name });
     return ok(res, { user });
   } catch (error) {
     log.error('handler_failed', { reason: error?.message || String(error) });

@@ -12,6 +12,12 @@ function sortByDateDesc(items) {
   });
 }
 
+// Sem `limit`, o PostgREST devolvia só as primeiras 1000 linhas, sem erro, e
+// a lista de pedidos parava ali (G8). Com o teto explícito, `listTableRows`
+// pagina até ele — os mesmos tetos do /admin/dashboard.
+const ORDERS_LIMIT = 20000;
+const ORDER_ITEMS_LIMIT = 50000;
+
 async function listOrders(statusFilter, scope = null) {
   const [rawOrders, rawItems] = await Promise.all([
     listTableRows('orders', {
@@ -19,11 +25,13 @@ async function listOrders(statusFilter, scope = null) {
         'id,order_code,customer_name,customer_email,total_amount,coupon_code,discount_amount,status,payment_status,created_at,completed_at',
       orderBy: 'created_at',
       ascending: false,
+      limit: ORDERS_LIMIT,
     }),
     listTableRows('order_items', {
       select: 'order_id,product_id,product_name,unit_price,quantity',
-      orderBy: 'order_id',
+      orderBy: 'created_at',
       ascending: false,
+      limit: ORDER_ITEMS_LIMIT,
     }),
   ]);
 

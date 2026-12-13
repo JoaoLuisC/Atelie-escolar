@@ -1,5 +1,5 @@
 import { MemoryRouter } from 'react-router-dom';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import { HomeContentEditor } from '../HomeContentEditor';
 
@@ -9,11 +9,12 @@ import { HomeContentEditor } from '../HomeContentEditor';
 const fetchAdminSetting = vi.fn(async () => ({ value: {} }));
 const saveAdminSetting = vi.fn(async () => ({}));
 const requestAiAssist = vi.fn(async () => ({ titulo: 'Título da IA', botao: 'Ver tudo' }));
+const uploadProductAsset = vi.fn();
 vi.mock('../../../../services/admin-panel', () => ({
   fetchAdminSetting: (...args) => fetchAdminSetting(...args),
   saveAdminSetting: (...args) => saveAdminSetting(...args),
   requestAiAssist: (...args) => requestAiAssist(...args),
-  uploadProductAsset: vi.fn(),
+  uploadProductAsset: (...args) => uploadProductAsset(...args),
 }));
 vi.mock('../../../../services/products', () => ({
   fetchHomeContent: vi.fn(async () => ({})),
@@ -31,12 +32,33 @@ vi.mock('../../../../hooks/useCart', () => ({
   useCart: () => ({ addToCart: () => ({ ok: true, message: '' }) }),
 }));
 
-function renderEditor() {
+function renderEditor(props = {}) {
   return render(
     <MemoryRouter>
-      <HomeContentEditor />
+      <HomeContentEditor {...props} />
     </MemoryRouter>,
   );
+}
+
+/** Upload que só termina quando o teste manda (`resolve(url)`). */
+function deferredUpload() {
+  let resolve;
+  const promise = new Promise((done) => {
+    resolve = (url) => done({ url });
+  });
+  return { promise, resolve };
+}
+
+/** O `<input type="file">` do ImageUploadField cujo rótulo é `label`. */
+function fileInputOf(label) {
+  const title = screen
+    .getAllByText(label)
+    .find((el) => el.tagName === 'P' && el.parentElement?.querySelector('input[type="file"]'));
+  return title.parentElement.querySelector('input[type="file"]');
+}
+
+function pickImage(input, name) {
+  fireEvent.change(input, { target: { files: [new File(['x'], name, { type: 'image/png' })] } });
 }
 
 afterEach(() => vi.clearAllMocks());
@@ -106,5 +128,64 @@ describe('HomeContentEditor', () => {
         navigation: expect.objectContaining({ title: 'Loja da Ana' }),
       }),
     });
+  });
+
+  it('uploads do banner que terminam depois não apagam o que foi feito no meio (M40)', async () => {
+    const DESKTOP = 'https://abc.supabase.co/storage/v1/object/public/product_images/d.png';
+    fetchAdminSetting.mockResolvedValueOnce({ value: { hero: { banner: { desktop: DESKTOP } } } });
+    const tablet = deferredUpload();
+    const mobile = deferredUpload();
+    uploadProductAsset.mockReturnValueOnce(tablet.promise).mockReturnValueOnce(mobile.promise);
+
+    renderEditor();
+    fireEvent.click(await screen.findByRole('button', { name: 'Editar pelos campos' }));
+
+    pickImage(fileInputOf('Tablet'), 'tablet.png');
+    pickImage(fileInputOf('Celular'), 'celular.png');
+    await waitFor(() => expect(uploadProductAsset).toHaveBeenCalledTimes(2));
+
+    // Enquanto as duas sobem, ela escreve a descrição da foto.
+    fireEvent.change(screen.getByLabelText('Descrição da foto (acessibilidade)'), {
+      target: { value: 'Crianças pintando' },
+    });
+    await act(async () => tablet.resolve('https://abc.supabase.co/t.png'));
+    await act(async () => mobile.resolve('https://abc.supabase.co/m.png'));
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Salvar página' })[0]);
+    await screen.findByText(/Página salva/);
+    expect(saveAdminSetting.mock.calls[0][0].value.hero.banner).toMatchObject({
+      desktop: DESKTOP,
+      tablet: 'https://abc.supabase.co/t.png',
+      mobile: 'https://abc.supabase.co/m.png',
+      alt: 'Crianças pintando',
+    });
+  });
+
+  it('com alteração não salva avisa o AdminPage e pede confirmação ao fechar a aba (M40)', async () => {
+    const onDirtyChange = vi.fn();
+    renderEditor({ onDirtyChange });
+    fireEvent.click(await screen.findByRole('button', { name: 'Editar pelos campos' }));
+
+    const antes = new Event('beforeunload', { cancelable: true });
+    globalThis.dispatchEvent(antes);
+    expect(antes.defaultPrevented).toBe(false);
+
+    const nav = document.getElementById('secao-navigation');
+    fireEvent.click(within(nav).getByText('Barra de navegação'));
+    fireEvent.change(within(nav).getByLabelText('Nome da loja'), {
+      target: { value: 'Loja da Ana' },
+    });
+
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+    const depois = new Event('beforeunload', { cancelable: true });
+    globalThis.dispatchEvent(depois);
+    expect(depois.defaultPrevented).toBe(true);
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Salvar página' })[0]);
+    await screen.findByText(/Página salva/);
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false);
+    const salvo = new Event('beforeunload', { cancelable: true });
+    globalThis.dispatchEvent(salvo);
+    expect(salvo.defaultPrevented).toBe(false);
   });
 });

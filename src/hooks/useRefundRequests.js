@@ -15,6 +15,8 @@ export function useRefundRequests(enabled) {
 
   // Estado só muda quando a resposta chega (regra D5): o efeito abaixo chama
   // isto na montagem, e um setState síncrono aqui seria render em cascata.
+  // Resolve `true`/`false` (M35): quem abre o formulário ou recebe
+  // REFUND_FLOW_CHANGED precisa saber se a elegibilidade nova chegou.
   const reload = useCallback(
     () =>
       fetchMyRefundRequests()
@@ -23,9 +25,11 @@ export function useRefundRequests(enabled) {
           setEligibility(Object.fromEntries(data.eligibility.map((item) => [item.orderId, item])));
           setLoadError('');
           setLoaded(true);
+          return true;
         })
         .catch((error) => {
           setLoadError(error?.message || 'Não foi possível verificar o prazo de devolução.');
+          return false;
         }),
     [],
   );

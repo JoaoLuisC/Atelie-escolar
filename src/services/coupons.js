@@ -17,6 +17,10 @@ export async function validateCoupon(code, cart = []) {
   const { data } = await apiRequest('/validate-coupon', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
+    // Cupom restrito a cliente olha o cookie da conta. Em dev a API é outra
+    // origem (porta 3000) e, sem `include`, o cookie não ia (B11): a prévia
+    // dizia "Entre na sua conta" para quem já estava logada.
+    credentials: 'include',
     body: JSON.stringify({
       code: String(code || '').trim(),
       items: (Array.isArray(cart) ? cart : []).map((item) => ({

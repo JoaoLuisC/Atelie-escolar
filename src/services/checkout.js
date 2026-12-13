@@ -16,10 +16,13 @@ import { apiError, apiRequest } from '../utils/api';
 /**
  * Cria a preferência de pagamento e devolve a URL para onde levar a cliente.
  *
+ * `signal`: a tela aborta quando sai do checkout no meio da criação (B17) —
+ * a resposta atrasada não pode reabrir o Mercado Pago.
+ *
  * @returns {Promise<{ orderId: string, paymentUrl: string }>}
  * @throws  quando a API recusa, ou quando responde sem URL de pagamento
  */
-export async function createPayment(payload) {
+export async function createPayment(payload, { signal } = {}) {
   const { response, data } = await apiRequest('/create-payment', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -28,6 +31,7 @@ export async function createPayment(payload) {
     // e sem `include` o cookie não atravessaria.
     credentials: 'include',
     body: JSON.stringify(payload),
+    signal,
   });
 
   if (!response.ok || !data.success) {
@@ -84,14 +88,19 @@ export async function quoteCart(cart = []) {
  * Devolve a `response` junto do corpo de propósito: a página precisa
  * distinguir 429 — que é o servidor pedindo ritmo, não falha — para aplicar
  * backoff sem limpar o pedido pendente.
+ *
+ * `signal`: o polling aborta a consulta em voo ao sair da tela (B18).
  */
-export async function verifyPayment({ orderId, email }) {
+export async function verifyPayment({ orderId, email, signal }) {
   // POST com o e-mail no CORPO (achado M6): na query string ele vazaria para
   // os access logs da Vercel, para o histórico do navegador e para o Referer.
   return apiRequest('/verify-payment', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ orderId, email }),
+    // A resposta traz tokens de download: nunca no cache do navegador (B3).
+    cache: 'no-store',
+    signal,
   });
 }
 

@@ -17,8 +17,9 @@ const MAX_PRICE = 1_000_000; // teto sanitário; o preço real vem do banco no c
 
 // Tudo aqui é entrada anônima gravada com service role, então cada campo tem
 // teto de tamanho E de valor. Sem o clamp numérico, `price`/`quantity`
-// NaN/Infinity/negativos vazariam para `total_amount` (coluna numérica) e para
-// o corpo do e-mail de recuperação, que é montado a partir deste JSON.
+// NaN/Infinity/negativos vazariam para `total_amount` (coluna numérica). O
+// e-mail de recuperação NÃO usa nome nem preço daqui: o cron relê os produtos
+// do catálogo pelo id (achado M15).
 function toBoundedNumber(value, { min, max }) {
   const parsed = Number(value);
   if (!Number.isFinite(parsed)) return min;
@@ -42,7 +43,8 @@ function sanitizeItems(items) {
 /**
  * Salva (ou atualiza) o estado de um carrinho com e-mail capturado.
  *
- * Estratégia: upsert manual por (email, session_id). Quando o cliente
+ * Estratégia: upsert manual por (email, session_id) entre os carrinhos ainda
+ * não recuperados. Quando o cliente
  * digita o e-mail e tem itens no carrinho, o frontend chama isso.
  * Um job futuro (Fase 3 / cron) varre `abandoned_carts` onde:
  *   recovered_at IS NULL
@@ -113,12 +115,21 @@ module.exports = async function abandonedCartHandler(req, res) {
     );
     const attribution = sanitizeAttribution(body.attribution);
 
-    // Upsert manual: tenta achar registro existente, atualiza; senão insere
+    // Upsert manual: tenta achar registro EM ABERTO, atualiza; senão insere.
+    //
+    // Achado M20: a busca pegava também o carrinho já recuperado (virou
+    // pedido) e o atualizava sem zerar `recovered_at`. Como o `session_id` do
+    // navegador não expira, o próximo carrinho abandonado da mesma cliente
+    // caía nessa linha "recuperada": nunca recebia lembrete. Agora o carrinho
+    // recuperado fica como está (a purga o apaga em 90 dias) e o novo carrinho
+    // ganha linha própria — o índice único (e-mail, sessão) vale só entre os
+    // carrinhos em aberto (migration 20261213030002).
     const existing = await getTableRow('abandoned_carts', {
       select: 'id',
       filters: [
         { column: 'email', value: email },
         ...(sessionId ? [{ column: 'session_id', value: sessionId }] : []),
+        { column: 'recovered_at', operator: 'is', value: 'null' },
       ],
     });
 

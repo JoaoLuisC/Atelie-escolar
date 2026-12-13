@@ -98,6 +98,29 @@ export function CartProvider({ children }) {
   }, []);
 
   /**
+   * Tira do carrinho os produtos de um pedido já pago (M33).
+   *
+   * A aprovação pode chegar fora do checkout (Pix ou boleto pagos depois, aba
+   * fechada): sem isto o carrinho ficava com os mesmos itens e, semanas depois,
+   * a cliente pagava por eles de novo. Por produto, e não `clearCart()`: o que
+   * ela adicionou depois continua lá. Silencioso de propósito — não é a cliente
+   * removendo, então não dispara `remove_from_cart`.
+   *
+   * @returns {number} quantos itens saíram
+   */
+  const removePurchasedItems = useCallback(
+    (productIds) => {
+      const ids = new Set((Array.isArray(productIds) ? productIds : []).map(String));
+      if (ids.size === 0) return 0;
+      const next = cartRef.current.filter((item) => !ids.has(String(item.id)));
+      const removed = cartRef.current.length - next.length;
+      if (removed > 0) commitCart(next);
+      return removed;
+    },
+    [commitCart],
+  );
+
+  /**
    * Aplica uma cotação já obtida (a prévia do cupom devolve os preços que usou).
    * Síncrono: devolve o carrinho resultante para quem precisa dele na hora.
    */
@@ -156,6 +179,7 @@ export function CartProvider({ children }) {
       total,
       addToCart,
       removeFromCart,
+      removePurchasedItems,
       clearCart,
       applyQuote,
       revalidateCart,
@@ -170,6 +194,7 @@ export function CartProvider({ children }) {
       dismissPriceNotice,
       priceNotice,
       removeFromCart,
+      removePurchasedItems,
       revalidateCart,
       total,
     ],

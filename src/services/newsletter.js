@@ -7,7 +7,7 @@ import { apiRequest, errorMessageOf } from '../utils/api';
  * @param {string} params.email
  * @param {string} [params.source]       de onde veio (home, rodapé, produto…)
  * @param {object} [params.attribution]  payload de atribuição já montado
- * @returns {Promise<{ok: boolean, alreadyConfirmed?: boolean, message?: string, code?: string|null}>}
+ * @returns {Promise<{ok: boolean, alreadyConfirmed?: boolean, alreadySent?: boolean, message?: string, code?: string|null}>}
  */
 export async function subscribeToNewsletter({ email, source, attribution }) {
   const { data } = await apiRequest('/subscribe', {
@@ -24,5 +24,11 @@ export async function subscribeToNewsletter({ email, source, attribution }) {
     };
   }
 
-  return { ok: true, alreadyConfirmed: data.alreadyConfirmed === true };
+  // `alreadySent`: o link enviado há pouco continua valendo e nenhum e-mail
+  // novo saiu agora — a tela não pode dizer "enviado" (achado M17).
+  return {
+    ok: true,
+    alreadyConfirmed: data.alreadyConfirmed === true,
+    alreadySent: data.alreadySent === true,
+  };
 }

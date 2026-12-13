@@ -14,7 +14,11 @@
  *     (a mesma de supabase/config.toml, do cadastro e do painel);
  *   • assunto e HTML dos e-mails de recuperação de senha e de confirmação de
  *     cadastro (supabase/config.toml + supabase/templates/*.html);
- *   • nome do remetente do SMTP.
+ *   • nome do remetente do SMTP;
+ *   • "Confirm email" LIGADO (mailer_autoconfirm = false). Desligado, um
+ *     cadastro com o e-mail de outra pessoa nasce confirmado e herda os pedidos
+ *     de convidado, os cupons e a exportação de dados dela (B12 da revisão de
+ *     12/12). O CI confere com scripts/check-auth-settings.js.
  *
  * Uso:
  *   SUPABASE_PAT=... SUPABASE_PROJECT_REF=... APP_URL=https://... node scripts/configure-auth.js
@@ -92,6 +96,8 @@ function summarize(config) {
     value ? `${String(value).replace(/\s+/g, ' ').slice(0, 60)}…` : '(vazio)';
   return {
     site_url: config.site_url,
+    // false = "Confirm email" ligado (o que a loja exige).
+    mailer_autoconfirm: config.mailer_autoconfirm,
     uri_allow_list: config.uri_allow_list,
     password_min_length: config.password_min_length,
     password_required_characters: config.password_required_characters || '(nenhum requisito)',
@@ -122,6 +128,7 @@ function summarize(config) {
   const subjects = readTemplateSubjects();
 
   const body = {
+    mailer_autoconfirm: false,
     uri_allow_list: lista.join(','),
     password_min_length: PASSWORD_MIN_LENGTH,
     password_required_characters: PASSWORD_REQUIRED_CHARACTERS,

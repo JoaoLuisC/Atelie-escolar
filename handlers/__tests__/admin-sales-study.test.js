@@ -120,6 +120,23 @@ describe('admin/sales-study', () => {
     expect(res.body.study.insights).toBeNull();
   });
 
+  it.each([
+    // O `code` 23 é o do DOMException do tempo-limite: antes era gravado cru,
+    // e a tela ficava sem mensagem nenhuma (B9).
+    [23, 'AI_FAILED', /não conseguiu responder/],
+    ['AI_TIMEOUT', 'AI_TIMEOUT', /demorou demais/],
+  ])('falha com code %s é salva como %s, com mensagem', async (code, esperado, mensagem) => {
+    const handler = arrange({ orders: pedidosAprovados(4) });
+    generateInsights.mockRejectedValue(Object.assign(new Error('x'), { code }));
+    const res = createMockRes();
+
+    await handler({ method: 'POST', query: {}, headers: {}, body: {} }, res);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.study.aiError).toBe(esperado);
+    expect(res.body.study.aiMessage).toMatch(mensagem);
+  });
+
   it('só GET e POST', async () => {
     const handler = arrange();
     const res = createMockRes();

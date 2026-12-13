@@ -102,4 +102,42 @@ describe('CartProvider', () => {
     expect(screen.getByTestId('total').textContent).toBe('9.9');
     expect(ctx.atual.priceNotice).toBeNull();
   });
+
+  it('removePurchasedItems tira só os produtos pagos, sem evento de "remover" (M33)', async () => {
+    const { trackEvent } = await import('../../utils/analytics');
+    localStorage.setItem(
+      'cart',
+      JSON.stringify([
+        { id: 'p1', name: 'A', price: 10 },
+        { id: 'p2', name: 'B', price: 5 },
+        { id: 3, name: 'C', price: 1 },
+      ]),
+    );
+    const ctx = montar();
+    trackEvent.mockClear();
+
+    let removed;
+    act(() => {
+      removed = ctx.atual.removePurchasedItems(['p1', '3', 'p-que-nao-esta']);
+    });
+
+    expect(removed).toBe(2);
+    expect(ctx.atual.cart.map((item) => item.id)).toEqual(['p2']);
+    expect(JSON.parse(localStorage.getItem('cart')).map((item) => item.id)).toEqual(['p2']);
+    expect(trackEvent).not.toHaveBeenCalled();
+  });
+
+  it('removePurchasedItems sem nada a tirar não mexe no carrinho', () => {
+    localStorage.setItem('cart', JSON.stringify([{ id: 'p1', name: 'A', price: 10 }]));
+    const ctx = montar();
+    const antes = ctx.atual.cart;
+
+    let removed;
+    act(() => {
+      removed = ctx.atual.removePurchasedItems(['outro']);
+    });
+
+    expect(removed).toBe(0);
+    expect(ctx.atual.cart).toBe(antes);
+  });
 });

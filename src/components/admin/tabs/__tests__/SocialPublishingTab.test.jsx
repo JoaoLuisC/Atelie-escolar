@@ -1,15 +1,18 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SocialPublishingTab } from '../SocialPublishingTab';
 import {
+  confirmTikTokPublish,
   fetchSocialConnections,
   publishSocialContent,
   uploadProductAsset,
+  uploadTikTokVideo,
 } from '../../../../services/admin-panel';
 import { NETWORK_ERROR_MESSAGE } from '../../utils/errors';
 
 vi.mock('../../../../services/admin-panel', () => ({
+  confirmTikTokPublish: vi.fn(),
   fetchSocialConnections: vi.fn(),
   publishSocialContent: vi.fn(),
   uploadProductAsset: vi.fn(),
@@ -25,6 +28,10 @@ describe('<SocialPublishingTab />', () => {
     vi.clearAllMocks();
     fetchSocialConnections.mockResolvedValue(ALL_CONNECTED);
     publishSocialContent.mockResolvedValue({ success: true, result: {} });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   it('erro ao carregar as conexões vira alerta com "Tentar de novo"', async () => {
@@ -118,5 +125,96 @@ describe('<SocialPublishingTab />', () => {
     fireEvent.click(screen.getByRole('radio', { name: /TikTok/ }));
     expect(screen.getByLabelText('Vídeo')).toBeInTheDocument();
     expect(screen.getByLabelText('Privacidade no TikTok')).toBeInTheDocument();
+  });
+
+  it('estouro de tempo avisa que pode ter saído e pede confirmação para reenviar (M31)', async () => {
+    const incerto = Object.assign(
+      new Error('A rede social demorou para responder e a publicação pode ter saído.'),
+      { name: 'TimeoutError', uncertain: true },
+    );
+    publishSocialContent.mockRejectedValueOnce(incerto);
+    const confirmar = vi.spyOn(globalThis.window, 'confirm').mockReturnValue(false);
+    render(<SocialPublishingTab />);
+    const botao = await screen.findByRole('button', { name: 'Publicar agora' });
+    await waitFor(() => expect(botao).toBeEnabled());
+
+    fireEvent.change(screen.getByLabelText('Legenda da publicação'), {
+      target: { value: 'Promoção de volta às aulas' },
+    });
+    fireEvent.click(botao);
+    expect(await screen.findByRole('alert')).toHaveTextContent('pode ter saído');
+
+    // Mesmo conteúdo: pergunta antes, e "Cancelar" não publica de novo.
+    fireEvent.click(botao);
+    expect(confirmar).toHaveBeenCalledTimes(1);
+    expect(publishSocialContent).toHaveBeenCalledTimes(1);
+
+    // Texto diferente é outro post: segue sem perguntar.
+    fireEvent.change(screen.getByLabelText('Legenda da publicação'), {
+      target: { value: 'Outro texto' },
+    });
+    fireEvent.click(botao);
+    await waitFor(() => expect(publishSocialContent).toHaveBeenCalledTimes(2));
+    expect(confirmar).toHaveBeenCalledTimes(1);
+  });
+
+  it('TikTok: confirma ao servidor só DEPOIS que o vídeo chegou (M30)', async () => {
+    publishSocialContent.mockResolvedValueOnce({
+      success: true,
+      result: {
+        data: { publish_id: 'v_pub_file~1', upload_url: 'https://open-upload.tiktokapis.com/x' },
+      },
+    });
+    let terminarEnvio;
+    uploadTikTokVideo.mockReturnValueOnce(
+      new Promise((resolve) => {
+        terminarEnvio = resolve;
+      }),
+    );
+    confirmTikTokPublish.mockResolvedValueOnce({ success: true });
+    render(<SocialPublishingTab />);
+    await screen.findByRole('button', { name: 'Publicar agora' });
+
+    fireEvent.click(screen.getByRole('radio', { name: /TikTok/ }));
+    const video = new File(['v'], 'aula.mp4', { type: 'video/mp4' });
+    fireEvent.change(screen.getByLabelText('Vídeo'), { target: { files: [video] } });
+    fireEvent.change(screen.getByLabelText('Legenda da publicação'), {
+      target: { value: 'Aula nova' },
+    });
+    // submit direto: o jsdom não enxerga o arquivo "escolhido" pelo teste e
+    // barraria o `required` do campo de vídeo.
+    fireEvent.submit(screen.getByRole('button', { name: 'Publicar agora' }).closest('form'));
+
+    await waitFor(() => expect(uploadTikTokVideo).toHaveBeenCalledTimes(1));
+    expect(confirmTikTokPublish).not.toHaveBeenCalled();
+
+    terminarEnvio();
+    await waitFor(() => expect(confirmTikTokPublish).toHaveBeenCalledWith('v_pub_file~1'));
+    expect(await screen.findByRole('status')).toHaveTextContent('Conteúdo enviado');
+  });
+
+  it('TikTok: envio do vídeo que falha não confirma a publicação', async () => {
+    publishSocialContent.mockResolvedValueOnce({
+      success: true,
+      result: {
+        data: { publish_id: 'v_pub_file~2', upload_url: 'https://open-upload.tiktokapis.com/y' },
+      },
+    });
+    uploadTikTokVideo.mockRejectedValueOnce(new Error('Erro de rede no envio do vídeo.'));
+    render(<SocialPublishingTab />);
+    await screen.findByRole('button', { name: 'Publicar agora' });
+
+    fireEvent.click(screen.getByRole('radio', { name: /TikTok/ }));
+    const video = new File(['v'], 'aula.mp4', { type: 'video/mp4' });
+    fireEvent.change(screen.getByLabelText('Vídeo'), { target: { files: [video] } });
+    fireEvent.change(screen.getByLabelText('Legenda da publicação'), {
+      target: { value: 'Aula nova' },
+    });
+    // submit direto: o jsdom não enxerga o arquivo "escolhido" pelo teste e
+    // barraria o `required` do campo de vídeo.
+    fireEvent.submit(screen.getByRole('button', { name: 'Publicar agora' }).closest('form'));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Erro de rede no envio do vídeo.');
+    expect(confirmTikTokPublish).not.toHaveBeenCalled();
   });
 });

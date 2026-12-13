@@ -59,15 +59,18 @@ const MIN_TOTP_SECRET_LENGTH = 16;
 // Balde do gate de reautenticação. Declarado AQUI, e não em RATE_LIMITS
 // (lib/rate-limit.js), porque só este handler o usa e enforceRateLimit aceita a
 // configuração inline — evita editar um módulo compartilhado por causa de um
-// caso de uso local. Espelha adminLoginSecondFactor: 5 tentativas / 10 min.
-// Conta TODA passagem pelo gate, não só as que falham — é a mesma escolha
-// deliberada de RATE_LIMITS.adminLogin (o atacante não escolhe quais tentativas
-// contam), e 5 salvamentos do 2FA a cada 10 minutos é folga de sobra para o
-// único admin do sistema.
+// caso de uso local. Espelha adminLoginSecondFactor: 5 tentativas / 10 min,
+// por CONTA da sessão (o identificador é passado na chamada) e fail-CLOSED.
+// Antes a chave era o IP e o balde herdava o fail-open: uma sessão roubada
+// trocava de IP para ganhar mais 5 chutes de PIN/TOTP, e com o contador fora
+// do ar não havia teto nenhum (M13 da revisão de 12/12). Conta TODA passagem
+// pelo gate, não só as que falham — o atacante não escolhe quais tentativas
+// contam, e 5 salvamentos do 2FA a cada 10 minutos é folga de sobra.
 const REAUTH_RATE_LIMIT = Object.freeze({
   bucket: 'admin-settings-2fa',
   limit: 5,
   windowSeconds: 10 * 60,
+  failMode: 'closed',
   message: 'Muitas tentativas de confirmação. Aguarde 10 minutos e tente novamente.',
 });
 
@@ -524,15 +527,20 @@ async function prepareAdminConfigWrite(req, res, incoming) {
     // dígitos, então uma sessão roubada poderia simplesmente varrer o espaço
     // chamando este PUT em laço. handlers/admin/login.js já isola o 2º fator num
     // balde separado pelo mesmo motivo (P1-3); este é o mesmo controle na outra
-    // porta que aceita o mesmo código. Fail-open é herdado de lib/rate-limit.js
-    // e emite evento de segurança lá dentro.
-    const gate = await enforceRateLimit(req, res, REAUTH_RATE_LIMIT);
-    if (gate.blocked) return { handled: true }; // o 429 já foi escrito
+    // porta que aceita o mesmo código. Chave = conta da sessão (não o IP) e
+    // fail-closed: sem contador, recusa com 503 (ver REAUTH_RATE_LIMIT).
+    const sessionUserId = getStaffSession(req)?.userId;
+    const gate = await enforceRateLimit(req, res, {
+      ...REAUTH_RATE_LIMIT,
+      ...(sessionUserId ? { identifier: `conta:${sessionUserId}` } : {}),
+    });
+    if (gate.blocked) return { handled: true }; // o 429/503 já foi escrito
 
     // Reautenticação com o fator VIGENTE. Sem isso, "estar logado" bastava para
-    // desativar o 2FA de todo mundo — a sessão admin é um cookie HMAC de 8h que
-    // hoje não pode ser revogado (achado A4), então ela sozinha é prova fraca
-    // demais para autorizar mexer no próprio mecanismo de autenticação.
+    // desativar o 2FA de todo mundo — a sessão admin é um cookie HMAC de 8h
+    // (achado A4; desde o M11 cai no logout e na troca de papel, mas um token
+    // roubado vale até lá), então ela sozinha é prova fraca demais para
+    // autorizar mexer no próprio mecanismo de autenticação.
     //
     // O código NÃO é consumido como uso único aqui (ao contrário do login): a
     // verificação é prova de posse recente, não emissão de sessão, e queimar o

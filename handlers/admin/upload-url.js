@@ -1,6 +1,7 @@
 const crypto = require('node:crypto');
-const { ensureStoreSession } = require('../../lib/admin-session');
+const { canManageStore, ensureStaffSession, getStaffSession } = require('../../lib/admin-session');
 const { logAdminAction } = require('../../lib/admin-audit');
+const { enforceRateLimit } = require('../../lib/rate-limit');
 const { getSupabaseConfig } = require('../../lib/supabase');
 const { isSafeObjectPath } = require('../../lib/storage-signed-url');
 const { recordSecurityEvent } = require('../../lib/security-logger');
@@ -111,6 +112,26 @@ const ACTIVE_CONTENT_MIMES = new Set([
 // inofensivo. Precisa estar na allowlist do bucket para não quebrar o upload
 // legítimo de um arquivo cujo tipo o browser não soube identificar.
 const NEUTRAL_MIME = 'application/octet-stream';
+
+// ─── Pasta por professora (achados M25/B6 da revisão de 12/12/2026) ──
+// Envio feito com sessão `seller` (a dona da loja ou outra professora) grava em
+// `<sellerId>/<arquivo>`, com o id tirado da SESSÃO — nunca do corpo. É essa
+// pasta que lib/product-media.js exige no `download_url` de produto de
+// professora: sem ela, qualquer caminho de `product_files` servia, inclusive o
+// PDF pago de outra pessoa. Admin/master continuam gravando na raiz.
+//
+// A professora que NÃO é dona da loja só envia o arquivo do material
+// (`download`, bucket privado): imagem e vídeo vão para os buckets públicos, que
+// ela não usa, e liberar seria dar a qualquer conta de professora um lugar para
+// hospedar mídia pública no domínio da loja. Ela tem teto próprio de envios.
+const SELLER_FOLDER = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const OBJECT_NAME = /^\d{13}-[0-9a-f]{6}-[a-z0-9\-_]+(\.[a-z0-9]+)?$/;
+const TEACHER_UPLOAD_LIMIT = Object.freeze({
+  bucket: 'teacher-upload',
+  limit: 40,
+  windowSeconds: 60 * 60,
+  message: 'Muitos envios de arquivo em pouco tempo. Aguarde alguns minutos.',
+});
 
 function getExtension(name) {
   const match = String(name || '')
@@ -243,12 +264,17 @@ async function ensureBucketPolicy(config, bucket) {
 
 /** Metadados reais do objeto gravado (tamanho e content-type). */
 async function fetchObjectMetadata(config, bucket, path) {
+  // O `list` do Storage é por PASTA: o objeto `<pasta>/<nome>` só aparece
+  // listando `<pasta>`, e a linha volta com o nome relativo a ela.
+  const slash = path.lastIndexOf('/');
+  const folder = slash >= 0 ? path.slice(0, slash) : '';
+  const name = slash >= 0 ? path.slice(slash + 1) : path;
   const response = await fetch(
     `${storageBase(config)}/storage/v1/object/list/${encodeURIComponent(bucket.name)}`,
     {
       method: 'POST',
       headers: storageHeaders(config, { 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ prefix: '', limit: 100, offset: 0, search: path }),
+      body: JSON.stringify({ prefix: folder, limit: 100, offset: 0, search: name }),
     },
   );
 
@@ -258,7 +284,7 @@ async function fetchObjectMetadata(config, bucket, path) {
   if (!Array.isArray(rows)) return null;
 
   // A busca do Storage é por ILIKE; só serve o objeto com o nome EXATO.
-  const row = rows.find((item) => item?.name === path);
+  const row = rows.find((item) => item?.name === name);
   if (!row) return null;
 
   return {
@@ -326,7 +352,7 @@ function rejectDeclaredFile(kind, bucket, filename, mimeType) {
 }
 
 // ─── Ação 1: emitir a URL assinada ───────────────────────────────────
-async function handleSign(req, res, { kind, bucket, config }) {
+async function handleSign(req, res, { kind, bucket, config, folder }) {
   const { filename, mimeType } = req.body || {};
   if (!filename || typeof filename !== 'string') {
     return fail(res, {
@@ -350,7 +376,8 @@ async function handleSign(req, res, { kind, bucket, config }) {
   const ext = getExtension(filename);
   const ts = Date.now();
   const rand = crypto.randomBytes(3).toString('hex');
-  const path = `${ts}-${rand}-${slugifyBase(filename)}${ext ? `.${ext}` : ''}`;
+  const objectName = `${ts}-${rand}-${slugifyBase(filename)}${ext ? `.${ext}` : ''}`;
+  const path = folder ? `${folder}/${objectName}` : objectName;
   const base = storageBase(config);
 
   try {
@@ -419,13 +446,20 @@ async function handleSign(req, res, { kind, bucket, config }) {
 }
 
 // ─── Ação 2: conferir o que REALMENTE foi gravado ────────────────────
-async function handleConfirm(req, res, { bucket, config }) {
+async function handleConfirm(req, res, { bucket, config, folder }) {
   const path = String(req.body?.path || '').trim();
 
   // O path é escolhido pelo servidor no sign; aceitar um path arbitrário aqui
   // transformaria a confirmação numa primitiva de LEITURA/EXCLUSÃO de qualquer
-  // objeto do bucket. Só o formato que handleSign gera passa.
-  if (!isSafeObjectPath(path) || !/^\d{13}-[0-9a-f]{6}-[a-z0-9\-_]+(\.[a-z0-9]+)?$/.test(path)) {
+  // objeto do bucket. Só o formato que handleSign gera passa — e, para sessão
+  // `seller`, só dentro da pasta DELA (a de outra professora não se confere
+  // nem se apaga por aqui).
+  const prefix = folder ? `${folder}/` : '';
+  if (
+    !isSafeObjectPath(path) ||
+    !path.startsWith(prefix) ||
+    !OBJECT_NAME.test(path.slice(prefix.length))
+  ) {
     return fail(res, {
       status: 400,
       code: ERROR_CODES.VALIDATION_FAILED,
@@ -508,7 +542,10 @@ module.exports = async function adminUploadUrlHandler(req, res) {
   // Nenhuma resposta admin vai para o cache do navegador (ADM-01/ADM-41).
   setCachePolicy(res, 'adminReport');
   if (guardMethod(req, res, ['POST'])) return;
-  if (!ensureStoreSession(req, res)) return;
+  // Qualquer staff (admin, master, professora); o que cada um pode enviar e
+  // onde grava é decidido logo abaixo, pela sessão.
+  if (!ensureStaffSession(req, res)) return;
+  const session = getStaffSession(req);
 
   const { kind, action } = req.body || {};
   // hasOwn: `kind: "constructor"` acha Object.prototype e passava do `if`.
@@ -519,6 +556,33 @@ module.exports = async function adminUploadUrlHandler(req, res) {
       code: ERROR_CODES.VALIDATION_FAILED,
       message: 'kind inválido (image|video|download)',
     });
+
+  let folder = null;
+  if (session?.role === 'seller') {
+    folder = String(session.userId || '').toLowerCase();
+    if (!SELLER_FOLDER.test(folder)) {
+      return fail(res, {
+        status: 401,
+        code: ERROR_CODES.ADMIN_SESSION_INVALID,
+        message: 'Faça login novamente para enviar arquivos.',
+      });
+    }
+  }
+
+  if (!canManageStore(session)) {
+    if (kind !== 'download') {
+      return fail(res, {
+        status: 403,
+        code: ERROR_CODES.FORBIDDEN,
+        message: 'Pela área do professor só é possível enviar o arquivo do material.',
+      });
+    }
+    const gate = await enforceRateLimit(req, res, {
+      ...TEACHER_UPLOAD_LIMIT,
+      identifier: folder,
+    });
+    if (gate.blocked) return;
+  }
 
   const config = getSupabaseConfig();
   if (!config)
@@ -531,7 +595,7 @@ module.exports = async function adminUploadUrlHandler(req, res) {
   const normalizedAction = String(action || 'sign').toLowerCase();
   if (normalizedAction === 'confirm') {
     try {
-      return await handleConfirm(req, res, { bucket, config });
+      return await handleConfirm(req, res, { bucket, config, folder });
     } catch (err) {
       log.error('handler_failed', { reason: err.message });
       return fail(res, { status: 500, code: ERROR_CODES.INTERNAL_ERROR, message: 'Erro interno' });
@@ -546,5 +610,5 @@ module.exports = async function adminUploadUrlHandler(req, res) {
     });
   }
 
-  return handleSign(req, res, { kind, bucket, config });
+  return handleSign(req, res, { kind, bucket, config, folder });
 };
