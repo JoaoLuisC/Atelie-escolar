@@ -19,6 +19,7 @@ const {
 } = require('../../lib/http');
 const { createLogger } = require('../../lib/logger');
 const { startOfZonedMonth } = require('../../lib/timezone');
+const { categoryIdsOf, loadProductExtras } = require('../../lib/product-categories');
 
 const log = createLogger('admin-dashboard');
 
@@ -161,6 +162,7 @@ async function loadDashboard(truncated, scope = null) {
     rawOrderItems,
     rawDownloadLogs,
     settingsRows,
+    { categoryIdsByProduct },
   ] = await Promise.all([
     listCapped(
       'products',
@@ -232,6 +234,7 @@ async function loadDashboard(truncated, scope = null) {
       },
       truncated,
     ),
+    loadProductExtras(null, { formats: false }),
   ]);
 
   // Professora: só os materiais, pedidos (com o valor da parte dela) e
@@ -253,9 +256,10 @@ async function loadDashboard(truncated, scope = null) {
   let unownedProducts = 0;
   for (const row of rawProducts) {
     if (!row.seller_id) unownedProducts += 1;
-    if (!row.category_id) continue;
-    const key = String(row.category_id);
-    productCountByCategory.set(key, (productCountByCategory.get(key) || 0) + 1);
+    // Um produto conta em CADA categoria em que está (principal ou não).
+    for (const key of categoryIdsOf(row, categoryIdsByProduct)) {
+      productCountByCategory.set(key, (productCountByCategory.get(key) || 0) + 1);
+    }
   }
   const downloadCountByProduct = {};
   for (const row of downloadLogsRows) {
@@ -273,6 +277,7 @@ async function loadDashboard(truncated, scope = null) {
     downloadUrl: row.download_url,
     category: row.category_id ? categoryById.get(String(row.category_id)) || null : null,
     categoryId: row.category_id ? String(row.category_id) : null,
+    categoryIds: categoryIdsOf(row, categoryIdsByProduct),
     sellerId: row.seller_id ? String(row.seller_id) : null,
     active: row.active !== false,
     // Material de professora espera aprovação (aba Professores e clientes).

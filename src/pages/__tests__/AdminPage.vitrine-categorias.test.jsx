@@ -143,6 +143,6 @@ describe('AdminPage · excluir categoria (B25)', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Excluir Festa Junina' }, LAZY));
 
     expect(confirm).toHaveBeenCalledTimes(1);
-    expect(confirm.mock.calls[0][0]).toContain('5 produtos ficarão "Sem categoria".');
+    expect(confirm.mock.calls[0][0]).toContain('5 produtos saem desta categoria');
   });
 });

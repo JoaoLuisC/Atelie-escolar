@@ -15,6 +15,13 @@ const { validateProductMedia } = require('../../lib/product-media');
 const { getStaffSession } = require('../../lib/admin-session');
 const { getSellerScope } = require('../../lib/seller-scope');
 const { getStoreOwnerId } = require('../../lib/store-owner');
+const {
+  categoryIdsOf,
+  formatsOf,
+  loadProductExtras,
+  normalizeFormats,
+  replaceProductCategories,
+} = require('../../lib/product-categories');
 
 /** Erro de validação no formato que a factory despacha por `fail()`. */
 function invalid(message) {
@@ -86,6 +93,26 @@ async function resolveCategoryId(categoryValue) {
   };
 }
 
+/**
+ * Categorias escolhidas no cadastro. O wizard manda `categoryIds` (lista, a
+ * PRIMEIRA é a principal); cliente antigo manda uma só em `categoryId` ou
+ * `category`. Todas têm de existir — nenhuma é criada aqui.
+ *
+ * @returns {Promise<{ ids: string[] } | { error: object }>}
+ */
+async function resolveCategoryIds(body) {
+  const asked = Array.isArray(body.categoryIds)
+    ? body.categoryIds
+    : [body.categoryId ?? body.category];
+  const ids = [];
+  for (const value of asked) {
+    const category = await resolveCategoryId(value);
+    if (category.error) return { error: category.error };
+    if (category.id && !ids.includes(String(category.id))) ids.push(String(category.id));
+  }
+  return { ids };
+}
+
 function toProductPayload(body = {}, existing = {}) {
   // Ausente (undefined) preserva o gravado; `null`/vazio/0 limpa de propósito.
   // Antes `null` virava `Number(0)` e o "de R$…" riscado da loja sumia como 0.
@@ -148,7 +175,7 @@ function toProductPayload(body = {}, existing = {}) {
     body.image ?? body.imageUrl ?? incomingImages[0] ?? existing.image_url ?? '',
   ).trim();
 
-  return {
+  const payload = {
     name: String(body.name ?? existing.name ?? '').trim(),
     description: String(body.description ?? existing.description ?? ''),
     price: Number(body.price ?? existing.price ?? 0),
@@ -171,6 +198,10 @@ function toProductPayload(body = {}, existing = {}) {
     reviews,
     benefits,
   };
+  // Formatos do card (PDF, Imprimível, Canva): só entram quando o cadastro
+  // os envia — ausentes, fica o que está gravado (ou o padrão do banco).
+  if (Array.isArray(body.formats)) payload.formats = normalizeFormats(body.formats);
+  return payload;
 }
 
 /**
@@ -184,7 +215,7 @@ async function listProducts(id = null, scope = null) {
   const filters = id ? [{ column: 'id', value: id }] : [];
   // Professora: só os materiais dela.
   if (scope) filters.push({ column: 'seller_id', value: scope.sellerId });
-  const [productsRows, categoriesRows] = await Promise.all([
+  const [productsRows, categoriesRows, extras] = await Promise.all([
     listTableRows('products', {
       select:
         'id,slug,name,description,price,original_price,image_url,images,videos,download_url,category_id,active,featured,tags,product_type,is_kit,page_size,paper_type,kit_items,panel_sizes,faq,reviews,benefits,created_at,updated_at',
@@ -197,6 +228,7 @@ async function listProducts(id = null, scope = null) {
       orderBy: 'name',
       ascending: true,
     }),
+    loadProductExtras(id ? [id] : null),
   ]);
 
   const categoryById = new Map(
@@ -217,6 +249,9 @@ async function listProducts(id = null, scope = null) {
       downloadUrl: row.download_url || '',
       category: row.category_id ? categoryById.get(String(row.category_id)) || null : null,
       categoryId: row.category_id ? String(row.category_id) : null,
+      // Todas as categorias do produto, a principal primeiro.
+      categoryIds: categoryIdsOf(row, extras.categoryIdsByProduct),
+      formats: formatsOf(row, extras.formatsByProduct),
       active: row.active !== false,
       featured: row.featured === true,
       tags: Array.isArray(row.tags) ? row.tags : [],
@@ -256,9 +291,9 @@ async function createProduct(body, req) {
   const parsed = parse(productCreateSchema, body);
   if (!parsed.ok) return invalid(parsed.message);
 
-  const category = await resolveCategoryId(body.categoryId ?? body.category);
-  if (category.error) return category.error;
-  const payload = toProductPayload({ ...body, category_id: category.id });
+  const categories = await resolveCategoryIds(body);
+  if (categories.error) return categories.error;
+  const payload = toProductPayload({ ...body, category_id: categories.ids[0] || null });
   const mediaError = mediaProblem(payload, getSellerScope(req)?.sellerId);
   if (mediaError) return invalid(mediaError);
   // Produto criado pela dona da loja já nasce dela (products.seller_id). O
@@ -276,10 +311,11 @@ async function createProduct(body, req) {
   if (payload.active) payload.approved_at = new Date().toISOString();
   try {
     const [created] = await insertIntoTable('products', payload);
+    await replaceProductCategories(created.id, categories.ids);
     return {
       status: 201,
       body: { id: String(created.id) },
-      audit: { before: null, after: payload },
+      audit: { before: null, after: { ...payload, category_ids: categories.ids } },
     };
   } catch (error) {
     // 23502 = not_null_violation: a migration 20261213040000 torna
@@ -319,12 +355,16 @@ async function updateProduct(body, scope = null) {
     };
   }
 
-  const hasCategoryInput = body.category !== undefined || body.categoryId !== undefined;
+  // Sem categoria no corpo, as gravadas ficam como estão.
+  const hasCategoryInput =
+    body.category !== undefined || body.categoryId !== undefined || Array.isArray(body.categoryIds);
   let categoryId = existing.category_id;
+  let categoryIds = null;
   if (hasCategoryInput) {
-    const category = await resolveCategoryId(body.categoryId ?? body.category);
-    if (category.error) return category.error;
-    categoryId = category.id;
+    const categories = await resolveCategoryIds(body);
+    if (categories.error) return categories.error;
+    categoryIds = categories.ids;
+    categoryId = categoryIds[0] || null;
   }
   const payload = toProductPayload({ ...body, category_id: categoryId }, existing);
   // Nome e preço com as regras do POST, conferidos no produto como vai ser
@@ -343,7 +383,15 @@ async function updateProduct(body, scope = null) {
     payload.approved_at = new Date().toISOString();
   }
   await updateTable('products', { id: `eq.${id}` }, payload);
-  return { status: 200, body: {}, audit: { before: existing, after: payload } };
+  if (categoryIds) await replaceProductCategories(id, categoryIds);
+  return {
+    status: 200,
+    body: {},
+    audit: {
+      before: existing,
+      after: categoryIds ? { ...payload, category_ids: categoryIds } : payload,
+    },
+  };
 }
 
 async function patchProduct(body) {

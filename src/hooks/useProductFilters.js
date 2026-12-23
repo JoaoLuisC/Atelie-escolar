@@ -8,7 +8,7 @@ import { fetchProducts } from '../services/products';
 // ── POR QUE (LOJA-03/06/07/14/23) ───────────────────────────────────
 // Antes, os filtros moravam em `useState` e a URL só era lida uma vez, para
 // "semear" o estado. Daí, todos os sintomas do relatório de 2026-10-01:
-//   • chips, faixa de preço e ordenação não iam para a URL — F5 ou link
+//   • chips e ordenação não iam para a URL — F5 ou link
 //     compartilhado perdiam a escolha;
 //   • "Produtos" no cabeçalho limpava a URL mas o filtro continuava aplicado;
 //   • `?categoria=` só casava com o NOME exato, e o sitemap publica o SLUG;
@@ -17,12 +17,19 @@ import { fetchProducts } from '../services/products';
 //     mostra os mais recentes sem janela: 8 produtos lá, 0 aqui.
 //
 // Agora o estado é DERIVADO dos parâmetros e cada ação escreve na URL:
-//   ?categoria=<slug ou nome>  ?faixa=0-25|25-50|50+  ?ordem=<sort>
+//   ?categoria=<slug ou nome>  ?ordem=<sort>
 //   ?preset=novidades|mais-vendidos  ?q=<texto>
 // Os presets são ORDENAÇÃO, não filtro — o mesmo critério da home.
+//
+// O filtro por faixa de preço (`?faixa=`) saiu em 23/12/2026, a pedido da
+// dona da loja: os materiais custam poucos reais e as três faixas caíam todas
+// na primeira. Link antigo com `?faixa=` continua abrindo — o parâmetro é
+// ignorado.
+//
+// Um produto pode estar em VÁRIAS categorias (`product.categories`): ele
+// aparece no filtro e no contador de cada uma.
 // ════════════════════════════════════════════════════════════════════
 
-const PRICE_RANGES = new Set(['all', '0-25', '25-50', '50+']);
 const SORTS = new Set(['sold-desc', 'newest', 'price-asc', 'price-desc', 'name']);
 const PRESET_SORT = {
   novidades: 'newest',
@@ -56,18 +63,34 @@ function isPresentableCategory(name) {
   return Boolean(text) && !UUID_LOOKING.test(text);
 }
 
-function matchesPriceRange(product, range) {
-  const price = product.price || 0;
-  if (range === '0-25') return price <= 25;
-  if (range === '25-50') return price > 25 && price <= 50;
-  if (range === '50+') return price > 50;
-  return true;
+/**
+ * Categorias públicas do produto, a principal primeiro. A API manda a lista
+ * em `categories`; resposta antiga (em cache) só tem `category`.
+ */
+export function productCategories(product) {
+  const list = Array.isArray(product.categories) ? product.categories : [];
+  const fromList = list
+    .filter((item) => isPresentableCategory(item?.name))
+    .map((item) => ({ name: item.name, slug: String(item.slug || '').trim() }));
+  if (fromList.length > 0) return fromList;
+  return isPresentableCategory(product.category)
+    ? [{ name: product.category, slug: String(product.categorySlug || '').trim() }]
+    : [];
+}
+
+function isInCategory(product, categoryName) {
+  return productCategories(product).some((item) => item.name === categoryName);
 }
 
 function matchesQuery(product, normalizedQuery) {
   if (!normalizedQuery) return true;
   const haystack = normalizeText(
-    [product.name, product.description, product.category, ...(product.tags || [])].join(' '),
+    [
+      product.name,
+      product.description,
+      ...productCategories(product).map((item) => item.name),
+      ...(product.tags || []),
+    ].join(' '),
   );
   return normalizedQuery
     .split(/\s+/)
@@ -113,12 +136,10 @@ export function readFiltersFromParams(searchParams, categoryOptions) {
   const preset = normalizeText(searchParams.get('preset'));
   const activePreset = PRESET_SORT[preset] ? preset : '';
   const sortParam = String(searchParams.get('ordem') || '');
-  const priceParam = String(searchParams.get('faixa') || '');
 
   return {
     activeCategory: resolveCategoryParam(searchParams.get('categoria'), categoryOptions),
     activePreset,
-    activePriceRange: PRICE_RANGES.has(priceParam) ? priceParam : 'all',
     activeSort: SORTS.has(sortParam) ? sortParam : PRESET_SORT[activePreset] || 'newest',
     searchQuery: String(searchParams.get('q') || '').trim(),
   };
@@ -129,7 +150,6 @@ export function useProductFilters() {
   const [products, setProducts] = useState([]);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isCategorySectionOpen, setIsCategorySectionOpen] = useState(true);
-  const [isPriceSectionOpen, setIsPriceSectionOpen] = useState(true);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   // LOJA-15: "Tentar novamente" incrementa e refaz a busca.
@@ -170,18 +190,16 @@ export function useProductFilters() {
   const categoryOptions = useMemo(() => {
     const byName = new Map();
     for (const product of products) {
-      if (!isPresentableCategory(product.category) || byName.has(product.category)) continue;
-      byName.set(product.category, {
-        name: product.category,
-        slug: String(product.categorySlug || '').trim(),
-      });
+      for (const category of productCategories(product)) {
+        if (!byName.has(category.name)) byName.set(category.name, category);
+      }
     }
     return Array.from(byName.values());
   }, [products]);
 
   const categories = useMemo(() => categoryOptions.map((option) => option.name), [categoryOptions]);
 
-  const { activeCategory, activePreset, activePriceRange, activeSort, searchQuery } = useMemo(
+  const { activeCategory, activePreset, activeSort, searchQuery } = useMemo(
     () => readFiltersFromParams(searchParams, categoryOptions),
     [searchParams, categoryOptions],
   );
@@ -192,19 +210,15 @@ export function useProductFilters() {
 
   // Base comum da lista e dos contadores: tudo menos a categoria.
   const productsBeforeCategory = useMemo(
-    () =>
-      products.filter(
-        (product) =>
-          matchesPriceRange(product, activePriceRange) && matchesQuery(product, normalizedQuery),
-      ),
-    [products, activePriceRange, normalizedQuery],
+    () => products.filter((product) => matchesQuery(product, normalizedQuery)),
+    [products, normalizedQuery],
   );
 
   const filteredProducts = useMemo(() => {
     const inCategory =
       activeCategory === 'all'
         ? productsBeforeCategory
-        : productsBeforeCategory.filter((product) => product.category === activeCategory);
+        : productsBeforeCategory.filter((product) => isInCategory(product, activeCategory));
     return sortProducts(inCategory, activeSort);
   }, [activeCategory, activeSort, productsBeforeCategory]);
 
@@ -239,11 +253,6 @@ export function useProductFilters() {
     setIsSidebarOpen(false);
   }
 
-  function selectPriceRange(range) {
-    updateParams({ faixa: PRICE_RANGES.has(range) ? range : null });
-    setIsSidebarOpen(false);
-  }
-
   function setActiveSort(sort) {
     // Escolher uma ordenação à mão encerra o preset (que era só uma ordenação).
     updateParams({ ordem: SORTS.has(sort) ? sort : null, preset: null });
@@ -273,24 +282,18 @@ export function useProductFilters() {
     setIsCategorySectionOpen((value) => !value);
   }
 
-  function togglePriceSection() {
-    setIsPriceSectionOpen((value) => !value);
-  }
-
-  // LOJA-14: os contadores respeitam a faixa de preço e a busca — antes
+  // LOJA-14: os contadores respeitam a busca — antes
   // contavam o catálogo inteiro e diziam "Formatura 2" com a lista mostrando 0.
   const totalByCategory = (category) => {
     if (category === 'all') return productsBeforeCategory.length;
-    return productsBeforeCategory.filter((product) => product.category === category).length;
+    return productsBeforeCategory.filter((product) => isInCategory(product, category)).length;
   };
 
-  const hasActiveFilters =
-    activeCategory !== 'all' || activePriceRange !== 'all' || Boolean(normalizedQuery);
+  const hasActiveFilters = activeCategory !== 'all' || Boolean(normalizedQuery);
 
   return {
     activeCategory,
     activePreset,
-    activePriceRange,
     activeSort,
     categories,
     clearFilters,
@@ -301,7 +304,6 @@ export function useProductFilters() {
     filteredProducts,
     hasActiveFilters,
     isCategorySectionOpen,
-    isPriceSectionOpen,
     isSidebarOpen,
     loading,
     openSidebar,
@@ -309,10 +311,8 @@ export function useProductFilters() {
     retry: () => setAttempt((value) => value + 1),
     searchQuery,
     selectCategory,
-    selectPriceRange,
     setActiveSort,
     toggleCategorySection,
-    togglePriceSection,
     totalByCategory,
   };
 }

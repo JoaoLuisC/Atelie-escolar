@@ -12,6 +12,8 @@ const {
   isPresentableCategoryName,
 } = require('../lib/public-catalog');
 
+const { categoryIdsOf, formatsOf, loadProductExtras } = require('../lib/product-categories');
+
 const log = createLogger('products');
 
 /**
@@ -60,7 +62,7 @@ module.exports = async function productsHandler(req, res) {
     // só para somar quantidade por produto. loadSoldCountByProduct agrega no
     // Postgres (RPC) e cai numa varredura com teto explícito se a migration
     // 20260813000001 ainda não estiver aplicada — ver lib/sales-counts.js.
-    const [productsRows, categoriesRows, soldCountByProduct] = await Promise.all([
+    const [productsRows, categoriesRows, soldCountByProduct, extras] = await Promise.all([
       listTableRows('products', {
         // download_url NÃO entra aqui: é o localizador do arquivo pago e este é
         // um endpoint público. Era selecionado e nem chegava a ser emitido no
@@ -78,6 +80,7 @@ module.exports = async function productsHandler(req, res) {
         ascending: true,
       }),
       loadSoldCountByProduct(),
+      loadProductExtras(),
     ]);
 
     // LOJA-02: categoria com nome vazio ou com cara de UUID não vira filtro
@@ -91,7 +94,12 @@ module.exports = async function productsHandler(req, res) {
 
     const products = productsRows.map((row) => {
       const images = Array.isArray(row.images) ? row.images : [];
-      const category = row.category_id ? categoryById.get(String(row.category_id)) : null;
+      // Produto em várias categorias: a principal primeiro. Só entram as
+      // públicas (ativas e com nome apresentável).
+      const categories = categoryIdsOf(row, extras.categoryIdsByProduct)
+        .map((categoryId) => categoryById.get(categoryId))
+        .filter(Boolean);
+      const category = categories[0] || null;
       return {
         id: String(row.id),
         slug: row.slug || String(row.id),
@@ -107,6 +115,13 @@ module.exports = async function productsHandler(req, res) {
         // LOJA-06: o catálogo filtra por `?categoria=<slug>` (formato do
         // sitemap e da home) e precisa do slug para casar e para escrever a URL.
         categorySlug: category ? categoryQueryValue(category) : null,
+        // Todas as categorias do produto — o filtro do catálogo usa esta lista.
+        categories: categories.map((item) => ({
+          id: String(item.id),
+          name: item.name,
+          slug: categoryQueryValue(item),
+        })),
+        formats: formatsOf(row, extras.formatsByProduct),
         tags: Array.isArray(row.tags) ? row.tags : [],
         productType: row.product_type || 'individual',
         isKit: row.is_kit === true,

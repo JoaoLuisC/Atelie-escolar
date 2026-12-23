@@ -19,6 +19,8 @@ const {
   getCustomerSessionFromRequest,
 } = require('../lib/customer-session');
 
+const { categoryIdsOf, loadProductExtras } = require('../lib/product-categories');
+
 const log = createLogger('create-payment');
 
 // ─── Limites de PII gravada por escrita PÚBLICA (achado M5) ──────────
@@ -300,6 +302,7 @@ module.exports = async function createPaymentHandler(req, res) {
       filters: [{ column: 'id', operator: 'in', value: `(${uniqueProductIds.join(',')})` }],
     });
     const productById = new Map((productRows || []).map((row) => [String(row.id), row]));
+    const { categoryIdsByProduct } = await loadProductExtras(uniqueProductIds, { formats: false });
 
     // 2ª passada: valida cada item contra o mapa carregado (existe + active) e
     // monta os itens já com preço do banco (fonte de verdade — nunca do client).
@@ -344,6 +347,8 @@ module.exports = async function createPaymentHandler(req, res) {
         fileUrl: product.download_url || null,
         productId: String(product.id),
         categoryId: product.category_id ? String(product.category_id) : null,
+        // Cupom por categoria vale para qualquer categoria do produto.
+        categoryIds: categoryIdsOf(product, categoryIdsByProduct),
       });
     }
 

@@ -77,11 +77,36 @@ const SCATTERED_POSITIONS = [
   'right-[22%] bottom-[28%]',
 ];
 
-// Enfeites AGRUPADOS (banner sem imagem, texto à esquerda): no computador, um
-// bloco ao lado do título; no celular e no tablet, uma fileira ao lado do
-// botão. Quantos cabem em cada tela, pela ordem de prioridade da lista:
-// 2 nos celulares mais estreitos, 3 no celular, 5 no tablet, todos no
-// computador (lá o bloco corta o que passar de duas linhas).
+// Banner sem imagem, com o texto à esquerda: os enfeites ficam SORTIDOS pela
+// faixa inteira (antes formavam um bloco só, à direita do título).
+//
+// No computador cada enfeite tem um lugar fixo, medido a partir do CENTRO da
+// tela (`x`, em px), nunca em cima do título — que a dona da loja edita e pode
+// ter uma, duas ou três linhas. Só duas áreas ficam livres com qualquer título:
+//   • à direita do bloco de texto (ele vai até +192 px; +280 abaixo de 1280);
+//   • a linha do botão, do fim dele para a direita (`row`: o enfeite fica na
+//     altura do botão, preso por baixo; `lift` desalinha um pouco cada um).
+// Os desenhos alternam entre as duas áreas para as cores se misturarem. Cada
+// um só aparece na largura em que cabe (`show`): 5 em 1024 px, os 8 de 1280
+// em diante.
+const SPREAD_POSITIONS = [
+  { x: 240, top: '9%', show: 'hidden xl:block' },
+  { x: -300, row: true, lift: 4, show: 'hidden xl:block' },
+  { x: 345, top: '52%', show: 'hidden lg:block' },
+  { x: -140, row: true, lift: -6, show: 'hidden lg:block' },
+  { x: 440, top: '11%', show: 'hidden lg:block' },
+  { x: 20, row: true, lift: 6, show: 'hidden lg:block' },
+  { x: 535, top: '50%', show: 'hidden xl:block' },
+  { x: 165, row: true, lift: -4, show: 'hidden lg:block' },
+];
+// Respiro de baixo do banner no computador (o `lg:py-*` de `bannerPadding`)
+// e a altura do botão: com os dois se centraliza o enfeite na linha do botão.
+const BANNER_BOTTOM_PX = { small: 24, medium: 40, large: 80 };
+const CTA_HEIGHT_PX = 44;
+
+// No celular e no tablet não sobra faixa livre: os primeiros enfeites formam
+// uma fileira ao lado do botão — 2 nos celulares mais estreitos, 3 no celular,
+// 5 no tablet.
 const GROUPED_VISIBILITY = ['', '', 'max-[339px]:hidden', 'hidden sm:block', 'hidden sm:block'];
 const GROUPED_TILT = ['-rotate-6', 'rotate-3', 'rotate-6', '-rotate-3'];
 const GROUPED_SIZE = { small: 40, medium: 50, large: 60 };
@@ -93,7 +118,7 @@ const GROUPED_BOTTOM = {
   large: 'bottom-[54px] sm:bottom-12',
 };
 
-/** O desenho de um enfeite: imagem (enviada ou a coruja), emoji ou SVG. */
+/** O desenho de um enfeite: imagem enviada, emoji ou SVG. */
 function Decoration({ item, className, style }) {
   if (item.src) {
     return (
@@ -314,6 +339,11 @@ function HeroBlock({ hero, prefersReducedMotion }) {
   const showDecorations = hero?.showIcons !== false;
   const grouped = !hasImage && (hero?.textAlign || 'left') === 'left';
   const groupedSize = GROUPED_SIZE[hero?.iconSize] || GROUPED_SIZE.medium;
+  const hasCta = !(hero && !hero.ctaLabel);
+  // Altura (por baixo) que centraliza um enfeite na linha do botão.
+  const rowBottom =
+    (BANNER_BOTTOM_PX[hero?.bannerSize] || BANNER_BOTTOM_PX.medium) +
+    (CTA_HEIGHT_PX - groupedSize) / 2;
   const floatMotion = (index) =>
     prefersReducedMotion
       ? undefined
@@ -451,41 +481,59 @@ function HeroBlock({ hero, prefersReducedMotion }) {
         </div>
       ) : null}
 
+      {showDecorations && grouped ? (
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0">
+          {decorations.slice(0, SPREAD_POSITIONS.length).map((item, i) => {
+            const spot = SPREAD_POSITIONS[i];
+            // Sem botão não existe a linha dele: esses enfeites cairiam em
+            // cima do título.
+            if (spot.row && !hasCta) return null;
+            return (
+              <span
+                key={i}
+                className={`absolute ${spot.show}`}
+                style={{
+                  left: `calc(50% + ${spot.x}px)`,
+                  ...(spot.row ? { bottom: rowBottom + spot.lift } : { top: spot.top }),
+                  width: groupedSize,
+                  height: groupedSize,
+                }}
+              >
+                <span className="block h-full w-full" style={floatMotion(i)}>
+                  <Decoration
+                    item={item}
+                    className={`h-full w-full ${GROUPED_TILT[i % GROUPED_TILT.length]}`}
+                    style={item.emoji ? { fontSize: groupedSize * 0.8 } : undefined}
+                  />
+                </span>
+              </span>
+            );
+          })}
+        </div>
+      ) : null}
+
       <div
         className={`relative mx-auto max-w-6xl px-4 lg:px-6 ${bannerPadding[hero?.bannerSize] || bannerPadding.medium} ${
           hasImage ? 'grid items-center gap-5 md:grid-cols-2 md:gap-8' : ''
-        } ${
-          grouped
-            ? 'lg:grid lg:grid-cols-[minmax(0,48rem)_minmax(0,1fr)] lg:items-center lg:gap-6'
-            : ''
         }`}
       >
         {textBlock}
 
         {grouped && showDecorations ? (
-          // Sem botão não há linha livre ao lado dele: no celular e no tablet a
-          // fileira some, para não cair em cima do título.
+          // Sem botão não há linha livre ao lado dele: a fileira some, para não
+          // cair em cima do título.
           <div
             aria-hidden="true"
-            className={`pointer-events-none absolute right-4 items-center gap-2 sm:gap-3 lg:static lg:flex lg:flex-wrap lg:content-start lg:justify-end lg:gap-x-4 lg:gap-y-6 lg:overflow-hidden lg:px-1 lg:pt-4 ${
-              hero && !hero.ctaLabel ? 'hidden' : 'flex'
+            className={`pointer-events-none absolute right-4 items-center gap-2 sm:gap-3 lg:hidden ${
+              hasCta ? 'flex' : 'hidden'
             } ${GROUPED_BOTTOM[hero?.bannerSize] || GROUPED_BOTTOM.medium}`}
-            // Duas linhas de enfeites e nada mais: respiro de cima (16) + duas
-            // linhas + o vão entre elas (24) + a folga do balanço (6). A
-            // terceira linha começa abaixo disso e fica cortada por inteiro.
-            style={{ '--enfeite': `${groupedSize}px`, maxHeight: groupedSize * 2 + 46 }}
           >
-            {decorations.map((item, i) => (
-              <span
-                key={i}
-                className={`h-9 w-9 shrink-0 sm:h-11 sm:w-11 lg:h-[var(--enfeite)] lg:w-[var(--enfeite)] ${
-                  i < GROUPED_VISIBILITY.length ? GROUPED_VISIBILITY[i] : 'hidden lg:block'
-                } ${i % 2 ? 'lg:translate-y-1' : 'lg:-translate-y-1'}`}
-              >
+            {decorations.slice(0, GROUPED_VISIBILITY.length).map((item, i) => (
+              <span key={i} className={`h-9 w-9 shrink-0 sm:h-11 sm:w-11 ${GROUPED_VISIBILITY[i]}`}>
                 <span className="block h-full w-full" style={floatMotion(i)}>
                   <Decoration
                     item={item}
-                    className={`h-full w-full text-[28px] sm:text-[34px] lg:text-[length:calc(var(--enfeite)*0.8)] ${GROUPED_TILT[i % GROUPED_TILT.length]}`}
+                    className={`h-full w-full text-[28px] sm:text-[34px] ${GROUPED_TILT[i % GROUPED_TILT.length]}`}
                   />
                 </span>
               </span>

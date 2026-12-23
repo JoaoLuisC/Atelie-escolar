@@ -11,6 +11,8 @@ const { sumItemsCents, toCentsOrZero, toReais } = require('../lib/money');
 const { createLogger } = require('../lib/logger');
 const { getCustomerSessionFromRequest } = require('../lib/customer-session');
 
+const { categoryIdsOf, loadProductExtras } = require('../lib/product-categories');
+
 const log = createLogger('validate-coupon');
 const {
   loadCoupon,
@@ -56,6 +58,7 @@ async function loadServerPricedItems(items) {
       })
     : [];
   const productById = new Map((rows || []).map((row) => [String(row.id), row]));
+  const { categoryIdsByProduct } = await loadProductExtras(uniqueIds, { formats: false });
 
   return items.map((item) => {
     const productId = idOf(item);
@@ -69,6 +72,7 @@ async function loadServerPricedItems(items) {
       name: product?.name || null,
       price: available ? toReais(toCentsOrZero(product.price)) : 0,
       categoryId: product?.category_id ? String(product.category_id) : null,
+      categoryIds: product ? categoryIdsOf(product, categoryIdsByProduct) : [],
       quantity: item.quantity,
       available,
     };

@@ -424,6 +424,10 @@ export function AdminPage({ variant = 'store' }) {
         videos,
         downloadUrl: product.downloadUrl,
         categoryId: product.category,
+        // Todas as categorias do produto (a principal primeiro) e os formatos
+        // do card.
+        categoryIds: Array.isArray(product.categoryIds) ? product.categoryIds : [product.category],
+        formats: Array.isArray(product.formats) ? product.formats : undefined,
         productType,
         isKit: productType === 'kit',
         featured: product.featured === true,
@@ -518,14 +522,15 @@ export function AdminPage({ variant = 'store' }) {
     // desta tela é só a da dona, e a exclusão vale para todos (B25).
     const productCount = Number.isFinite(category.productCount)
       ? category.productCount
-      : (dashboardData.products || []).filter((product) => String(product.categoryId || '') === id)
-          .length;
+      : (dashboardData.products || []).filter((product) =>
+          (product.categoryIds || [product.categoryId]).map(String).includes(id),
+        ).length;
     const sectionCount = (dashboardData.settings?.homeSections?.sections || []).filter(
       (section) => section?.type === 'category' && String(section?.categoryId || '') === id,
     ).length;
     const consequencias = [
       productCount > 0
-        ? `${productCount} ${productCount === 1 ? 'produto ficará' : 'produtos ficarão'} "Sem categoria".`
+        ? `${productCount} ${productCount === 1 ? 'produto sai' : 'produtos saem'} desta categoria (quem só tinha ela fica "Sem categoria").`
         : 'Nenhum produto usa esta categoria.',
       sectionCount > 0
         ? `A página inicial perde ${sectionCount === 1 ? 'a seção ligada' : `${sectionCount} seções ligadas`} a ela.`
