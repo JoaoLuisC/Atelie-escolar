@@ -7,6 +7,9 @@ import PropTypes from 'prop-types';
 // celular. Arte própria, sem banco de imagens: nada de marca-d'água nem de
 // licença para conferir. Cada desenho ocupa um quadro de 64 × 64 e é só
 // decoração — quem monta a página marca o grupo com `aria-hidden`.
+//
+// São 8 desenhos em 4 cores, DOIS de cada: amarelo (lápis, livro), vermelho
+// (maçã, tesoura), rosa (régua, caderno) e verde (mochila, apontador).
 // ════════════════════════════════════════════════════════════════════
 
 function Frame({ className, children }) {
@@ -29,8 +32,8 @@ function Scissors({ className }) {
     <Frame className={className}>
       <path d="M33.5 31 39.6 56.4a2.3 2.3 0 0 1-4.3 1.5L27 36.5z" fill="#8b95a1" />
       <path d="M30.5 31 24.4 56.4a2.3 2.3 0 0 0 4.3 1.5L37 36.5z" fill="#aeb7c2" />
-      <path d="M39.5 27 30 37.5" stroke="#e4570f" strokeWidth="7" strokeLinecap="round" />
-      <path d="M24.5 27 34 37.5" stroke="#f47521" strokeWidth="7" strokeLinecap="round" />
+      <path d="M39.5 27 30 37.5" stroke="#dc2626" strokeWidth="7" strokeLinecap="round" />
+      <path d="M24.5 27 34 37.5" stroke="#ef4444" strokeWidth="7" strokeLinecap="round" />
       <ellipse
         cx="19.5"
         cy="16.5"
@@ -38,7 +41,7 @@ function Scissors({ className }) {
         ry="11"
         transform="rotate(-16 19.5 16.5)"
         fill="none"
-        stroke="#f47521"
+        stroke="#ef4444"
         strokeWidth="6"
       />
       <ellipse
@@ -48,7 +51,7 @@ function Scissors({ className }) {
         ry="11"
         transform="rotate(16 44.5 16.5)"
         fill="none"
-        stroke="#e4570f"
+        stroke="#dc2626"
         strokeWidth="6"
       />
       <circle cx="32" cy="34" r="2.4" fill="#5b6470" />
@@ -57,43 +60,32 @@ function Scissors({ className }) {
 }
 Scissors.propTypes = doodlePropTypes;
 
-const SHARPENER_COLORS = {
-  orange: { top: '#fb8a3c', front: '#f59e0b', side: '#fcd34d', hole: '#b45309' },
-  blue: { top: '#1d8fd8', front: '#38a8e8', side: '#8dd0f7', hole: '#15609e' },
-};
-
-function Sharpener({ className, color = 'orange' }) {
-  const c = SHARPENER_COLORS[color] || SHARPENER_COLORS.orange;
+function Sharpener({ className }) {
   return (
     <Frame className={className}>
-      <path d="M10 25 38 13l18 8-28 13z" fill={c.top} />
+      <path d="M10 25 38 13l18 8-28 13z" fill="#16a34a" />
       <path d="M16 25.2 38 15.8 49.5 21l-22 9.6z" fill="#e8edf2" />
       <path d="M16 25.2 38 15.8l1.6.7L17.8 26z" fill="#c3ccd6" />
       <ellipse cx="33" cy="23.2" rx="2.6" ry="1.7" fill="#7b8794" />
-      <path d="M10 25 28 34v18L10 43z" fill={c.front} />
-      <ellipse cx="19" cy="38.5" rx="4.2" ry="5.4" fill={c.hole} />
-      <path d="M28 34 56 21v18L28 52z" fill={c.side} />
+      <path d="M10 25 28 34v18L10 43z" fill="#22c55e" />
+      <ellipse cx="19" cy="38.5" rx="4.2" ry="5.4" fill="#166534" />
+      <path d="M28 34 56 21v18L28 52z" fill="#86efac" />
       <path
         d="M36 33.3v12M40 31.4v12M44 29.6v12M48 27.7v12"
-        stroke={c.top}
+        stroke="#16a34a"
         strokeWidth="1.8"
         strokeLinecap="round"
       />
     </Frame>
   );
 }
-Sharpener.propTypes = { ...doodlePropTypes, color: PropTypes.oneOf(['orange', 'blue']) };
-
-function BlueSharpener({ className }) {
-  return <Sharpener className={className} color="blue" />;
-}
-BlueSharpener.propTypes = doodlePropTypes;
+Sharpener.propTypes = doodlePropTypes;
 
 function OpenBook({ className }) {
   return (
     <Frame className={className}>
-      <path d="M3 19.5 32 25l29-5.5v29L32 54 3 48.5z" fill="#f59e0b" />
-      <path d="M3 46 32 51.5 61 46v2.5L32 54 3 48.5z" fill="#d97706" />
+      <path d="M3 19.5 32 25l29-5.5v29L32 54 3 48.5z" fill="#facc15" />
+      <path d="M3 46 32 51.5 61 46v2.5L32 54 3 48.5z" fill="#eab308" />
       <path d="M6.5 15.5C16 12 25.5 14 32 20.5v28C25.5 42.5 16 41 6.5 44z" fill="#fffdf7" />
       <path d="M57.5 15.5C48 12 38.5 14 32 20.5v28c6.5-6 16-7.5 25.5-4.5z" fill="#eef2f7" />
       <path
@@ -129,7 +121,7 @@ function Ruler({ className }) {
         />
         <path
           d="M32 39c-3.2-2.2-4.6-3.7-4.6-5.4a2.4 2.4 0 0 1 4.6-1 2.4 2.4 0 0 1 4.6 1c0 1.7-1.4 3.2-4.6 5.4z"
-          fill="#f43f5e"
+          fill="#db2777"
         />
         <circle cx="18" cy="35" r="2.3" fill="#fef08a" />
         <circle cx="46" cy="35" r="2.3" fill="#fef08a" />
@@ -144,7 +136,7 @@ Ruler.propTypes = doodlePropTypes;
 function Notebook({ className }) {
   return (
     <Frame className={className}>
-      <rect x="14" y="8" width="41" height="49" rx="5" fill="#fb7185" />
+      <rect x="14" y="8" width="41" height="49" rx="5" fill="#f472b6" />
       <rect x="44" y="8" width="4.5" height="49" fill="#5eead4" />
       <rect x="21" y="15" width="19" height="10" rx="2.5" fill="#fef3c7" />
       <circle cx="26" cy="36" r="2.3" fill="#1f2937" />
@@ -158,8 +150,8 @@ function Notebook({ className }) {
         strokeWidth="1.4"
         strokeLinecap="round"
       />
-      <ellipse cx="22.5" cy="40.2" rx="2.6" ry="1.6" fill="#e11d48" opacity=".45" />
-      <ellipse cx="39.5" cy="40.2" rx="2.6" ry="1.6" fill="#e11d48" opacity=".45" />
+      <ellipse cx="22.5" cy="40.2" rx="2.6" ry="1.6" fill="#be185d" opacity=".45" />
+      <ellipse cx="39.5" cy="40.2" rx="2.6" ry="1.6" fill="#be185d" opacity=".45" />
       <rect x="9" y="13" width="10" height="4.5" rx="2.25" fill="#38bdf8" />
       <rect x="9" y="21.5" width="10" height="4.5" rx="2.25" fill="#a3e635" />
       <rect x="9" y="30" width="10" height="4.5" rx="2.25" fill="#38bdf8" />
@@ -174,7 +166,7 @@ function Pencil({ className }) {
   return (
     <Frame className={className}>
       <g transform="rotate(-45 32 32)">
-        <rect x="2" y="26" width="8" height="12" rx="2.5" fill="#fb7185" />
+        <rect x="2" y="26" width="8" height="12" rx="2.5" fill="#f472b6" />
         <rect x="8" y="26" width="5" height="12" fill="#cbd5e1" />
         <rect x="13" y="26" width="33" height="12" fill="#facc15" />
         <rect x="13" y="30" width="33" height="4" fill="#eab308" />
@@ -186,36 +178,67 @@ function Pencil({ className }) {
 }
 Pencil.propTypes = doodlePropTypes;
 
-function Palette({ className }) {
+function Apple({ className }) {
   return (
     <Frame className={className}>
       <path
-        d="M32 8C17 8 6 18.5 6 31.5S16.5 55 30 55c4.5 0 6.5-2.6 5.5-6.2-.9-3.2 1.2-5.8 5-5.8h5.5C53.5 43 58 38 58 30.5 58 17.5 46.5 8 32 8z"
-        fill="#e7c08a"
+        d="M32 21c-6-5.5-21-3-21 13 0 12 8.5 23 14.5 23 3 0 4.3-1.5 6.5-1.5S35.5 57 38.5 57C44.5 57 53 46 53 34c0-16-15-18.5-21-13z"
+        fill="#ef4444"
       />
-      <circle cx="19" cy="27" r="4.6" fill="#f43f5e" />
-      <circle cx="29.5" cy="18.5" r="4.6" fill="#facc15" />
-      <circle cx="42" cy="19.5" r="4.6" fill="#38bdf8" />
-      <circle cx="49" cy="30.5" r="4.2" fill="#84cc16" />
-      <circle cx="20.5" cy="40.5" r="4.2" fill="#9b5de5" />
+      <path
+        d="M18.5 33c0-5 3-8.5 7-9.5"
+        fill="none"
+        stroke="#fca5a5"
+        strokeWidth="2.6"
+        strokeLinecap="round"
+      />
+      <path
+        d="M32 21c0-5 1.5-8.5 4.5-10.5"
+        fill="none"
+        stroke="#78350f"
+        strokeWidth="2.6"
+        strokeLinecap="round"
+      />
+      <path d="M36.5 13.5c3-5.5 9.5-6.5 14-4.3-2.5 5.5-9 7.6-14 4.3z" fill="#22c55e" />
     </Frame>
   );
 }
-Palette.propTypes = doodlePropTypes;
+Apple.propTypes = doodlePropTypes;
+
+function Backpack({ className }) {
+  return (
+    <Frame className={className}>
+      <path
+        d="M24 15c0-5.5 3.5-9 8-9s8 3.5 8 9"
+        fill="none"
+        stroke="#15803d"
+        strokeWidth="4"
+        strokeLinecap="round"
+      />
+      <rect x="7" y="27" width="7" height="20" rx="3.5" fill="#16a34a" />
+      <rect x="50" y="27" width="7" height="20" rx="3.5" fill="#16a34a" />
+      <rect x="12" y="13" width="40" height="45" rx="11" fill="#22c55e" />
+      <path d="M12 30h40" stroke="#15803d" strokeWidth="2.5" />
+      <rect x="29" y="26" width="6" height="8.5" rx="2" fill="#fde047" />
+      <rect x="20" y="37" width="24" height="15" rx="4" fill="#16a34a" />
+      <path d="M20 43h24" stroke="#bbf7d0" strokeWidth="2" strokeLinecap="round" />
+    </Frame>
+  );
+}
+Backpack.propTypes = doodlePropTypes;
 
 /**
  * Os enfeites padrão, em ordem de prioridade: quando o espaço é curto (celular,
- * tablet) aparecem só os primeiros. A coruja é a mascote da loja — a mesma arte
- * que ficava grande ao lado do título, agora do tamanho dos outros enfeites.
+ * tablet) aparecem só os primeiros. As cores se ALTERNAM na lista, para que
+ * qualquer começo dela (2, 3, 4…) já saia com cores diferentes.
  */
 export const SCHOOL_DOODLES = Object.freeze([
-  { id: 'coruja', src: '/enfeites/coruja.webp' },
+  { id: 'lapis', Doodle: Pencil },
+  { id: 'maca', Doodle: Apple },
+  { id: 'regua', Doodle: Ruler },
+  { id: 'mochila', Doodle: Backpack },
   { id: 'livro', Doodle: OpenBook },
   { id: 'tesoura', Doodle: Scissors },
-  { id: 'apontador', Doodle: Sharpener },
   { id: 'caderno', Doodle: Notebook },
-  { id: 'regua', Doodle: Ruler },
-  { id: 'lapis', Doodle: Pencil },
-  { id: 'paleta', Doodle: Palette },
-  { id: 'apontador-azul', Doodle: BlueSharpener },
+  { id: 'apontador', Doodle: Sharpener },
 ]);

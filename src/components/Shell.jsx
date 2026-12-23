@@ -13,16 +13,20 @@ import { DEFAULT_HOME_CONTENT, mergeHomeContent, stripHighlights } from '../cons
 import { fetchStoreSettings } from '../services/store-settings';
 import { EditableText } from './EditableText';
 
-function navLinkClass({ isActive }) {
-  return `inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition ${
-    isActive
-      ? 'bg-brand-50 text-brand-700'
-      : 'text-slate-700 hover:bg-slate-100 hover:text-brand-700'
-  }`;
+// Links da barra no computador. `size` vem de NAV_SIZES: barra alta, link
+// maior. Ao passar o mouse o fundo fica lilás (era cinza).
+const NAV_LINK_IDLE = 'text-slate-700 hover:bg-brand-100 hover:text-brand-800';
+const NAV_LINK_ACTIVE = 'bg-brand-100 text-brand-800';
+
+function navLinkClass(size) {
+  return ({ isActive }) =>
+    `inline-flex items-center gap-1.5 rounded-lg font-medium transition ${size} ${
+      isActive ? NAV_LINK_ACTIVE : NAV_LINK_IDLE
+    }`;
 }
 
-function staticLinkClass() {
-  return 'inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-100 hover:text-brand-700';
+function staticLinkClass(size) {
+  return `inline-flex items-center gap-1.5 rounded-lg font-medium transition ${size} ${NAV_LINK_IDLE}`;
 }
 
 // Menu mobile (regra B9): toque >= 44px (min-h-[44px]) e hierarquia visual
@@ -32,7 +36,7 @@ function mobileNavLinkClass({ isActive }) {
   return `flex min-h-[44px] items-center gap-2 rounded-lg px-3 text-[15px] font-medium transition ${
     isActive
       ? 'bg-brand-50 text-brand-700'
-      : 'text-slate-800 hover:bg-slate-100 hover:text-brand-700'
+      : 'text-slate-800 hover:bg-brand-100 hover:text-brand-800'
   }`;
 }
 
@@ -61,15 +65,43 @@ const DESKTOP_MEDIA_QUERY = '(min-width: 1024px)';
 // mudam junto com o espaçamento — só o padding não dava para notar.
 // No celular a barra fica sempre contida (ela é fixa no topo e a tela é
 // pequena); as três alturas se distinguem do tablet para cima.
+// `link`, `button` e `icon`: os links, o carrinho e o menu crescem junto com
+// a barra — numa barra alta, links de 14 px ficavam perdidos.
 const NAV_SIZES = {
-  small: { pad: 'py-1.5', logo: 'h-8', text: 'text-base sm:text-lg' },
-  medium: { pad: 'py-2 sm:py-4', logo: 'h-9 sm:h-11', text: 'text-lg sm:text-2xl' },
-  large: { pad: 'py-3 sm:py-8', logo: 'h-10 sm:h-14', text: 'text-lg sm:text-3xl' },
+  small: {
+    pad: 'py-1.5',
+    logo: 'h-8',
+    text: 'text-base sm:text-lg',
+    link: 'px-3 py-2 text-sm',
+    button: 'h-11 w-11',
+    iconSize: 'text-xl',
+  },
+  medium: {
+    pad: 'py-2 sm:py-4',
+    logo: 'h-9 sm:h-11',
+    text: 'text-lg sm:text-2xl',
+    link: 'px-3.5 py-2.5 text-base',
+    button: 'h-11 w-11 sm:h-12 sm:w-12',
+    iconSize: 'text-xl sm:text-2xl',
+  },
+  large: {
+    pad: 'py-3 sm:py-8',
+    logo: 'h-10 sm:h-14',
+    text: 'text-lg sm:text-3xl',
+    link: 'px-3 py-2.5 text-base xl:px-4 xl:py-3 xl:text-lg',
+    button: 'h-11 w-11 sm:h-14 sm:w-14',
+    iconSize: 'text-xl sm:text-[1.75rem]',
+  },
 };
+
+// Logo redondo da loja, à esquerda do nome na barra do topo. Uma imagem
+// enviada no painel ("Página da loja") entra no lugar dele.
+const DEFAULT_NAV_LOGO = '/logo-redonda.png';
 
 /**
  * Logo do rodapé: a imagem enviada no painel ou a coruja padrão. Na barra do
- * topo não há coruja: sem imagem enviada, o logo é o NOME da loja.
+ * topo, sem imagem enviada, entra a logo redonda da loja (DEFAULT_NAV_LOGO) à
+ * esquerda do nome.
  */
 function BrandLogo({ url, size }) {
   if (url) {
@@ -139,6 +171,8 @@ export function Shell({ children, storeContent: previewContent = null }) {
   const storeContent = previewContent || fetchedContent;
   const { navigation, footer } = storeContent;
   const navSize = NAV_SIZES[navigation.size] || NAV_SIZES.medium;
+  const desktopLinkClass = navLinkClass(navSize.link);
+  const desktopStaticLinkClass = staticLinkClass(navSize.link);
   const footerLogoUrl = footer.logoUrl || navigation.logoUrl;
   // O nome pode vir com os *asteriscos* de destaque dos títulos; na barra ele
   // sai limpo. Sem imagem de logo o nome É o logo, então aparece sempre —
@@ -242,13 +276,11 @@ export function Shell({ children, storeContent: previewContent = null }) {
             aria-label={showBrandName ? undefined : brandName}
             className="flex min-h-[44px] min-w-0 items-center gap-2.5"
           >
-            {navigation.logoUrl ? (
-              <img
-                src={navigation.logoUrl}
-                alt=""
-                className={`${navSize.logo} w-auto max-w-[45vw] shrink-0 object-contain sm:max-w-[16rem]`}
-              />
-            ) : null}
+            <img
+              src={navigation.logoUrl || DEFAULT_NAV_LOGO}
+              alt=""
+              className={`${navSize.logo} w-auto max-w-[45vw] shrink-0 object-contain sm:max-w-[16rem]`}
+            />
             {showBrandName ? (
               <EditableText
                 path="navigation.title"
@@ -262,28 +294,28 @@ export function Shell({ children, storeContent: previewContent = null }) {
 
           <ul className="hidden items-center gap-1 lg:flex">
             <li>
-              <NavLink to={ROUTES.home} end className={navLinkClass}>
+              <NavLink to={ROUTES.home} end className={desktopLinkClass}>
                 Início
               </NavLink>
             </li>
             <li>
-              <Link to={comoFuncionaTo} className={staticLinkClass()}>
+              <Link to={comoFuncionaTo} className={desktopStaticLinkClass}>
                 Como Funciona
               </Link>
             </li>
             <li>
-              <Link to={contatoTo} className={staticLinkClass()}>
+              <Link to={contatoTo} className={desktopStaticLinkClass}>
                 Contato
               </Link>
             </li>
             <li>
-              <NavLink to={ROUTES.produtos} className={navLinkClass}>
+              <NavLink to={ROUTES.produtos} className={desktopLinkClass}>
                 Produtos
               </NavLink>
             </li>
             {customerSession?.email && !isAdminRole ? (
               <li>
-                <NavLink to={ROUTES.downloads} className={navLinkClass}>
+                <NavLink to={ROUTES.downloads} className={desktopLinkClass}>
                   <i className="bi bi-bag-heart" /> Meus produtos
                 </NavLink>
               </li>
@@ -293,7 +325,7 @@ export function Shell({ children, storeContent: previewContent = null }) {
                 <NavLink
                   to={ROUTES.admin}
                   className={({ isActive }) =>
-                    `inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-semibold transition ${
+                    `inline-flex items-center gap-1.5 rounded-lg font-semibold transition ${navSize.link} ${
                       isActive
                         ? 'bg-amber-100 text-amber-800'
                         : 'bg-amber-50 text-amber-700 hover:bg-amber-100'
@@ -320,9 +352,9 @@ export function Shell({ children, storeContent: previewContent = null }) {
               }
               aria-haspopup="dialog"
               aria-expanded={cartDrawerOpen}
-              className="relative inline-flex h-11 w-11 items-center justify-center rounded-lg text-slate-700 transition hover:bg-slate-100 hover:text-brand-700"
+              className={`relative inline-flex items-center justify-center rounded-lg text-slate-700 transition hover:bg-brand-100 hover:text-brand-800 ${navSize.button}`}
             >
-              <i className="bi bi-cart3 text-xl" aria-hidden="true" />
+              <i className={`bi bi-cart3 ${navSize.iconSize}`} aria-hidden="true" />
               {cartCount > 0 ? (
                 <span className="absolute -right-0.5 -top-0.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-brand-600 px-1 text-[10px] font-bold text-white">
                   {cartCount}
@@ -333,10 +365,8 @@ export function Shell({ children, storeContent: previewContent = null }) {
             <NavLink
               to={ROUTES.login}
               className={({ isActive }) =>
-                `hidden lg:inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition ${
-                  isActive
-                    ? 'bg-brand-50 text-brand-700'
-                    : 'text-slate-700 hover:bg-slate-100 hover:text-brand-700'
+                `hidden lg:inline-flex items-center gap-1.5 rounded-lg font-medium transition ${navSize.link} ${
+                  isActive ? NAV_LINK_ACTIVE : NAV_LINK_IDLE
                 }`
               }
             >
@@ -350,7 +380,7 @@ export function Shell({ children, storeContent: previewContent = null }) {
               <button
                 type="button"
                 onClick={handleCustomerLogout}
-                className="hidden lg:inline-flex items-center gap-1.5 rounded-lg bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-700 transition hover:bg-rose-100"
+                className={`hidden lg:inline-flex items-center gap-1.5 rounded-lg bg-rose-50 font-semibold text-rose-700 transition hover:bg-rose-100 ${navSize.link}`}
               >
                 Sair
               </button>
@@ -362,10 +392,10 @@ export function Shell({ children, storeContent: previewContent = null }) {
               aria-expanded={mobileMenuOpen}
               aria-controls="menu-mobile"
               onClick={() => setMobileMenuOpen((value) => !value)}
-              className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100 lg:hidden"
+              className={`inline-flex items-center justify-center rounded-lg text-slate-700 hover:bg-brand-100 hover:text-brand-800 lg:hidden ${navSize.button}`}
             >
               <i
-                className={`bi text-xl ${mobileMenuOpen ? 'bi-x-lg' : 'bi-list'}`}
+                className={`bi ${navSize.iconSize} ${mobileMenuOpen ? 'bi-x-lg' : 'bi-list'}`}
                 aria-hidden="true"
               />
             </button>

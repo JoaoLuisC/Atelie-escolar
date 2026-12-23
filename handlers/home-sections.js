@@ -12,6 +12,8 @@ const {
   isPresentableCategoryName,
 } = require('../lib/public-catalog');
 
+const { categoryIdsOf, loadProductExtras } = require('../lib/product-categories');
+
 const log = createLogger('home-sections');
 
 function safeJsonParse(value, fallback) {
@@ -140,25 +142,27 @@ module.exports = async function homeSectionsHandler(req, res) {
     // não-cacheado só para ordenar a seção "Mais vendidos".
     // loadSoldCountByProduct agrega no Postgres e tem teto explícito no
     // fallback — ver lib/sales-counts.js.
-    const [settingRow, categoriesRows, productsRows, soldCountByProduct] = await Promise.all([
-      getTableRow('settings', {
-        select: 'setting_value',
-        filters: [{ column: 'setting_key', value: 'homeSections' }],
-      }),
-      listTableRows('categories', {
-        select: 'id,name,slug,active',
-        filters: [{ column: 'active', value: true }],
-        orderBy: 'name',
-        ascending: true,
-      }),
-      listTableRows('products', {
-        select: 'id,slug,name,price,image_url,category_id,active,created_at',
-        filters: [{ column: 'active', value: true }],
-        orderBy: 'created_at',
-        ascending: false,
-      }),
-      loadSoldCountByProduct(),
-    ]);
+    const [settingRow, categoriesRows, productsRows, soldCountByProduct, extras] =
+      await Promise.all([
+        getTableRow('settings', {
+          select: 'setting_value',
+          filters: [{ column: 'setting_key', value: 'homeSections' }],
+        }),
+        listTableRows('categories', {
+          select: 'id,name,slug,active',
+          filters: [{ column: 'active', value: true }],
+          orderBy: 'name',
+          ascending: true,
+        }),
+        listTableRows('products', {
+          select: 'id,slug,name,price,image_url,category_id,active,created_at',
+          filters: [{ column: 'active', value: true }],
+          orderBy: 'created_at',
+          ascending: false,
+        }),
+        loadSoldCountByProduct(),
+        loadProductExtras(null, { formats: false }),
+      ]);
 
     // LOJA-02: categoria com nome vazio ou com cara de UUID não vira faixa nem
     // rótulo público. Filtrar AQUI faz `normalizeSections` descartar a seção
@@ -183,6 +187,9 @@ module.exports = async function homeSectionsHandler(req, res) {
         price: Number(product.price || 0),
         image: product.image_url || '',
         categoryId: product.category_id ? String(product.category_id) : null,
+        // Todas as categorias do produto: a faixa de categoria mostra quem
+        // está nela, como principal ou não.
+        categoryIds: categoryIdsOf(product, extras.categoryIdsByProduct),
         category: category?.name || 'Sem categoria',
         createdAt: product.created_at,
       };
@@ -199,8 +206,8 @@ module.exports = async function homeSectionsHandler(req, res) {
 
         if (section.type === 'category') {
           const category = categoryById.get(String(section.categoryId));
-          list = normalizedProducts.filter(
-            (product) => String(product.categoryId || '') === String(section.categoryId),
+          list = normalizedProducts.filter((product) =>
+            product.categoryIds.includes(String(section.categoryId)),
           );
           // LOJA-06: o link usa o mesmo valor que o sitemap (slug) — e o filtro
           // do catálogo aceita slug ou nome. Antes era o nome aqui e o slug lá,

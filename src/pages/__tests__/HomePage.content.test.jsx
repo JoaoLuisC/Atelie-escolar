@@ -139,9 +139,9 @@ describe('HomePage · banner com foto, degradê e enfeites', () => {
 
     const h1 = await screen.findByRole('heading', { level: 1 });
     const hero = h1.closest('section');
-    // A coruja virou um enfeite pequeno entre os outros (que são SVG).
-    expect(hero.querySelectorAll('img[src="/enfeites/coruja.webp"]')).toHaveLength(1);
-    expect(hero.querySelectorAll('svg').length).toBeGreaterThanOrEqual(6);
+    // Sem coruja: são 8 desenhos (SVG), sortidos pela faixa no computador.
+    expect(hero.querySelector('img')).toBeNull();
+    expect(hero.querySelectorAll('svg').length).toBeGreaterThanOrEqual(8);
     expect(hero).not.toHaveTextContent('⭐');
   });
 

@@ -183,7 +183,7 @@ describe('Shell · logo, rodapé e prévia', () => {
     expect(screen.getByRole('contentinfo')).toHaveTextContent('© 2026 Loja X');
   });
 
-  it('sem logo enviado, o nome da loja é o logo: aparece sempre, limpo e sem a coruja', async () => {
+  it('sem logo enviado, a barra mostra a logo redonda da loja ao lado do nome, sempre visível e limpo', async () => {
     fetchStoreSettings.mockResolvedValueOnce({
       navigation: { title: '*Profa. Márcia*', showTitle: false, logoUrl: '' },
     });
@@ -193,7 +193,12 @@ describe('Shell · logo, rodapé e prévia', () => {
     await waitFor(() => expect(nav).toHaveTextContent('Profa. Márcia'));
     // Os asteriscos de destaque dos títulos não vazam para a barra.
     expect(nav).not.toHaveTextContent('*');
-    expect(nav.querySelector('img')).toBeNull();
+    // A logo redonda fica à esquerda do nome (decorativa: o nome já está escrito).
+    const logo = nav.querySelector('img');
+    expect(logo).toHaveAttribute('src', '/logo-redonda.png');
+    expect(logo.compareDocumentPosition(screen.getByText('Profa. Márcia'))).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
   });
 
   it('com storeContent (prévia do painel) não busca as configurações', () => {

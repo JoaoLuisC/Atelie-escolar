@@ -23,7 +23,6 @@ export function ProductsPage() {
   const {
     activeCategory,
     activePreset,
-    activePriceRange,
     activeSort,
     categories,
     clearFilters,
@@ -34,7 +33,6 @@ export function ProductsPage() {
     filteredProducts,
     hasActiveFilters,
     isCategorySectionOpen,
-    isPriceSectionOpen,
     isSidebarOpen,
     loading,
     openSidebar,
@@ -42,10 +40,8 @@ export function ProductsPage() {
     retry,
     searchQuery,
     selectCategory,
-    selectPriceRange,
     setActiveSort,
     toggleCategorySection,
-    togglePriceSection,
     totalByCategory,
   } = useProductFilters();
 
@@ -90,16 +86,12 @@ export function ProductsPage() {
           <div className="lg:w-64 lg:shrink-0">
             <ProductSidebar
               activeCategory={activeCategory}
-              activePriceRange={activePriceRange}
               categories={categories}
               isCategorySectionOpen={isCategorySectionOpen}
               isOpen={isSidebarOpen}
-              isPriceSectionOpen={isPriceSectionOpen}
               onClose={closeSidebar}
               onSelectCategory={selectCategory}
-              onSelectPriceRange={selectPriceRange}
               onToggleCategorySection={toggleCategorySection}
-              onTogglePriceSection={togglePriceSection}
               totalByCategory={totalByCategory}
             />
           </div>

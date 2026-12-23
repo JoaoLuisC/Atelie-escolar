@@ -27,7 +27,17 @@ const EMPTY_PRODUCT_FORM = {
   originalPrice: '',
   productType: 'individual',
   featured: false,
+  // Categorias além da principal (um produto pode estar em várias).
+  extraCategoryIds: [],
+  // Formatos mostrados no card da loja.
+  formats: ['pdf', 'imprimivel'],
 };
+
+const FORMAT_OPTIONS = [
+  { value: 'pdf', label: 'PDF' },
+  { value: 'imprimivel', label: 'Imprimível' },
+  { value: 'canva', label: 'Canva (editável)' },
+];
 
 export function ProductWizard({
   isOpen,
@@ -80,6 +90,12 @@ export function ProductWizard({
         // flag abria como "individual" e a edição o rebaixava (ADM-23).
         productType: initialProduct.productType || (initialProduct.isKit ? 'kit' : 'individual'),
         featured: initialProduct.featured === true,
+        extraCategoryIds: (initialProduct.categoryIds || [])
+          .map(String)
+          .filter((id) => id && id !== initialCategoryId),
+        formats: Array.isArray(initialProduct.formats)
+          ? initialProduct.formats
+          : [...EMPTY_PRODUCT_FORM.formats],
       });
       setImages(
         initialProduct.images && initialProduct.images.length > 0
@@ -105,6 +121,18 @@ export function ProductWizard({
       ...prev,
       [name]: type === 'checkbox' ? checked : value,
     }));
+  };
+
+  // Marca/desmarca um item de uma lista do formulário (categorias extras,
+  // formatos).
+  const toggleInList = (field, value) => {
+    setFormData((prev) => {
+      const list = prev[field] || [];
+      return {
+        ...prev,
+        [field]: list.includes(value) ? list.filter((item) => item !== value) : [...list, value],
+      };
+    });
   };
 
   const handleAddImage = () => {
@@ -175,6 +203,11 @@ export function ProductWizard({
 
     const completeProduct = {
       ...formData,
+      // A principal primeiro; as outras marcadas vêm depois, sem repetir.
+      categoryIds: [
+        formData.category,
+        ...formData.extraCategoryIds.filter((id) => id !== formData.category),
+      ].filter(Boolean),
       images: validImages,
       videos: validVideos,
       benefits: cleanBenefits(benefits),
@@ -253,7 +286,11 @@ export function ProductWizard({
             />
           </Field>
 
-          <Field label="Categoria *" htmlFor="product-category">
+          <Field
+            label="Categoria principal *"
+            htmlFor="product-category"
+            hint="É a que aparece na etiqueta do produto."
+          >
             <select
               id="product-category"
               name="category"
@@ -291,6 +328,35 @@ export function ProductWizard({
               </span>
             </span>
           </label>
+
+          {categories.length > 1 ? (
+            <fieldset className="sm:col-span-2">
+              <legend className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">
+                Outras categorias
+              </legend>
+              <p className="mb-2 text-xs text-slate-500">
+                O produto também aparece nas categorias marcadas aqui. Pode marcar quantas quiser.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {categories
+                  .filter((cat) => cat.id !== formData.category)
+                  .map((cat) => (
+                    <label
+                      key={cat.id}
+                      className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-700 has-[:checked]:border-brand-300 has-[:checked]:bg-brand-50 has-[:checked]:text-brand-800"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={formData.extraCategoryIds.includes(cat.id)}
+                        onChange={() => toggleInList('extraCategoryIds', cat.id)}
+                        className="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500"
+                      />
+                      {categoryLabel(cat.name)}
+                    </label>
+                  ))}
+              </div>
+            </fieldset>
+          ) : null}
 
           <Field className="sm:col-span-2" label="Descrição *" htmlFor="product-description">
             <textarea
@@ -547,6 +613,32 @@ ${prev.description}`.trim(),
               <option value="kit">Kit</option>
             </select>
           </Field>
+
+          <fieldset className="sm:col-span-2">
+            <legend className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">
+              Formatos mostrados no card
+            </legend>
+            <p className="mb-2 text-xs text-slate-500">
+              Aparecem no card do produto na loja, acima do preço. Marque só o que o arquivo
+              realmente entrega.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {FORMAT_OPTIONS.map((option) => (
+                <label
+                  key={option.value}
+                  className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-700 has-[:checked]:border-brand-300 has-[:checked]:bg-brand-50 has-[:checked]:text-brand-800"
+                >
+                  <input
+                    type="checkbox"
+                    checked={formData.formats.includes(option.value)}
+                    onChange={() => toggleInList('formats', option.value)}
+                    className="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500"
+                  />
+                  {option.label}
+                </label>
+              ))}
+            </div>
+          </fieldset>
         </div>
       ) : null}
 
@@ -1006,6 +1098,8 @@ ProductWizard.propTypes = {
     id: PropTypes.string,
     name: PropTypes.string,
     category: PropTypes.string,
+    categoryIds: PropTypes.arrayOf(PropTypes.string),
+    formats: PropTypes.arrayOf(PropTypes.string),
     description: PropTypes.string,
     downloadUrl: PropTypes.string,
     price: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),

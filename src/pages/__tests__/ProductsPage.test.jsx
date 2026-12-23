@@ -191,15 +191,84 @@ describe('ProductsPage · filtros na URL', () => {
     expect(screen.getByTestId('url')).toHaveTextContent('/produtos?ordem=price-asc');
   });
 
-  it('os contadores da sidebar respeitam a faixa de preço — LOJA-14', async () => {
-    renderCatalogo('/produtos?faixa=0-25');
-    expect(await nomesNaLista()).toEqual(['Kit Festa', 'Palavras Mágicas']);
+  it('os contadores da sidebar respeitam a busca — LOJA-14', async () => {
+    renderCatalogo('/produtos?q=magicas');
+    expect(await nomesNaLista()).toEqual(['Palavras Mágicas']);
 
     const sidebar = screen.getByRole('complementary', { name: 'Filtros' });
     const formatura = within(sidebar).getByRole('button', { name: /Formatura/ });
     expect(formatura).toHaveTextContent('1');
     const todos = within(sidebar).getByRole('button', { name: /Todos/ });
-    expect(todos).toHaveTextContent('2');
+    expect(todos).toHaveTextContent('1');
+  });
+
+  it('não há mais filtro por faixa de preço, e link antigo com ?faixa= mostra tudo', async () => {
+    renderCatalogo('/produtos?faixa=0-25');
+    expect(await nomesNaLista()).toHaveLength(CATALOGO.length);
+
+    const sidebar = screen.getByRole('complementary', { name: 'Filtros' });
+    expect(within(sidebar).queryByText(/Faixa de preço/i)).not.toBeInTheDocument();
+    expect(within(sidebar).queryByRole('radio')).not.toBeInTheDocument();
+  });
+
+  it('produto em várias categorias aparece no filtro e no contador de cada uma', async () => {
+    fetchProducts.mockResolvedValue([
+      {
+        id: 'm1',
+        name: 'Painel Boas-vindas',
+        price: 5,
+        category: 'Volta às Aulas',
+        categorySlug: 'volta-as-aulas',
+        categories: [
+          { id: 'c1', name: 'Volta às Aulas', slug: 'volta-as-aulas' },
+          { id: 'c2', name: 'Atividades Festivas', slug: 'atividades-festivas' },
+        ],
+        createdAt: ANTIGO,
+      },
+      {
+        id: 'm2',
+        name: 'Bandeirinhas',
+        price: 4,
+        category: 'Atividades Festivas',
+        categorySlug: 'atividades-festivas',
+        categories: [{ id: 'c2', name: 'Atividades Festivas', slug: 'atividades-festivas' }],
+        createdAt: ANTIGO,
+      },
+    ]);
+    render(
+      <MemoryRouter initialEntries={['/produtos?categoria=atividades-festivas']}>
+        <ProductsPage />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('Painel Boas-vindas')).toBeInTheDocument();
+    expect(screen.getByText('Bandeirinhas')).toBeInTheDocument();
+    const sidebar = screen.getByRole('complementary', { name: 'Filtros' });
+    expect(within(sidebar).getByRole('button', { name: /Atividades Festivas/ })).toHaveTextContent(
+      '2',
+    );
+    expect(within(sidebar).getByRole('button', { name: /Volta às Aulas/ })).toHaveTextContent('1');
+  });
+
+  it('o card mostra PDF e Imprimível — "Canva" só no produto que marcar', async () => {
+    fetchProducts.mockResolvedValue([
+      { id: 'f1', name: 'Sem formatos gravados', price: 5, createdAt: ANTIGO },
+      { id: 'f2', name: 'Editável', price: 5, formats: ['pdf', 'canva'], createdAt: ANTIGO },
+    ]);
+    render(
+      <MemoryRouter initialEntries={['/produtos']}>
+        <ProductsPage />
+      </MemoryRouter>,
+    );
+
+    const padrao = (await screen.findByText('Sem formatos gravados')).closest('article');
+    expect(within(padrao).getByText('PDF')).toBeInTheDocument();
+    expect(within(padrao).getByText('Imprimível')).toBeInTheDocument();
+    expect(within(padrao).queryByText('Canva')).not.toBeInTheDocument();
+
+    const editavel = screen.getByText('Editável').closest('article');
+    expect(within(editavel).getByText('Canva')).toBeInTheDocument();
+    expect(within(editavel).queryByText('Imprimível')).not.toBeInTheDocument();
   });
 
   it('?q= filtra pelo texto, sem diferenciar acento — LOJA-23', async () => {

@@ -19,6 +19,21 @@ function presentableCategory(name) {
   return text && !UUID_LOOKING.test(text) ? text : '';
 }
 
+// Formatos mostrados no card. Cada produto diz os seus no cadastro (painel →
+// Produtos); sem nada gravado, vale o padrão: PDF e Imprimível. "Canva" só
+// aparece no produto em que a dona da loja marcar.
+const FORMATS = {
+  pdf: { label: 'PDF', icon: 'file-pdf-fill', color: 'text-rose-500' },
+  imprimivel: { label: 'Imprimível', icon: 'printer-fill', color: 'text-brand-600' },
+  canva: { label: 'Canva', icon: 'pencil-square', color: 'text-accent-sky' },
+};
+const DEFAULT_FORMATS = ['pdf', 'imprimivel'];
+
+function productFormats(product) {
+  const list = Array.isArray(product.formats) ? product.formats : DEFAULT_FORMATS;
+  return Object.keys(FORMATS).filter((key) => list.includes(key));
+}
+
 function truncate(text = '', max = 90) {
   return text.length > max ? `${text.slice(0, max)}…` : text;
 }
@@ -33,6 +48,7 @@ function ProductCard({ onAddToCart, product }) {
   const badge = BADGES[product.category];
   const productHref = `/produtos/${product.slug || product.id}`;
   const category = presentableCategory(product.category);
+  const formats = productFormats(product);
   const hasDiscount =
     Number(product.originalPrice) > 0 && Number(product.originalPrice) > Number(product.price);
 
@@ -90,17 +106,19 @@ function ProductCard({ onAddToCart, product }) {
           {truncate(product.description)}
         </p>
 
-        <ul className="mt-3 hidden flex-wrap gap-x-3 gap-y-1 text-xs text-slate-500 sm:flex">
-          <li className="inline-flex items-center gap-1">
-            <i className="bi bi-file-pdf-fill text-rose-500" /> PDF
-          </li>
-          <li className="inline-flex items-center gap-1">
-            <i className="bi bi-pencil-square text-accent-sky" /> Canva
-          </li>
-          <li className="inline-flex items-center gap-1">
-            <i className="bi bi-printer-fill text-brand-600" /> Imprimível
-          </li>
-        </ul>
+        {formats.length > 0 ? (
+          <ul className="mt-3 hidden flex-wrap gap-x-3 gap-y-1 text-xs text-slate-500 sm:flex">
+            {formats.map((key) => (
+              <li key={key} className="inline-flex items-center gap-1">
+                <i
+                  className={`bi bi-${FORMATS[key].icon} ${FORMATS[key].color}`}
+                  aria-hidden="true"
+                />{' '}
+                {FORMATS[key].label}
+              </li>
+            ))}
+          </ul>
+        ) : null}
 
         <div className="mt-auto flex flex-wrap items-baseline gap-x-2 pt-1.5 sm:mt-3 sm:justify-between sm:pt-0">
           <span className="font-display text-lg font-bold text-brand-700 sm:text-xl">
@@ -142,6 +160,7 @@ ProductCard.propTypes = {
   product: PropTypes.shape({
     category: PropTypes.string,
     description: PropTypes.string,
+    formats: PropTypes.arrayOf(PropTypes.string),
     id: PropTypes.oneOfType([PropTypes.string, PropTypes.number]).isRequired,
     image: PropTypes.string,
     name: PropTypes.string.isRequired,

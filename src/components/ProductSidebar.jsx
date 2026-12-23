@@ -1,13 +1,6 @@
 import PropTypes from 'prop-types';
 import { useEffect, useId, useRef } from 'react';
 
-const PRICE_RANGES = [
-  { value: 'all', label: 'Todos' },
-  { value: '0-25', label: 'Até R$ 25' },
-  { value: '25-50', label: 'R$ 25 – R$ 50' },
-  { value: '50+', label: 'Acima de R$ 50' },
-];
-
 function CollapsibleSection({ title, isOpen, onToggle, children }) {
   const contentId = useId();
   return (
@@ -45,16 +38,12 @@ CollapsibleSection.propTypes = {
 
 export function ProductSidebar({
   activeCategory,
-  activePriceRange,
   categories,
   isCategorySectionOpen,
   isOpen,
-  isPriceSectionOpen,
   onClose,
   onSelectCategory,
-  onSelectPriceRange,
   onToggleCategorySection,
-  onTogglePriceSection,
   totalByCategory,
 }) {
   const closeButtonRef = useRef(null);
@@ -153,30 +142,6 @@ export function ProductSidebar({
             ))}
           </ul>
         </CollapsibleSection>
-
-        <CollapsibleSection
-          title="Faixa de preço"
-          isOpen={isPriceSectionOpen}
-          onToggle={onTogglePriceSection}
-        >
-          <ul className="flex flex-col gap-1.5">
-            {PRICE_RANGES.map((range) => (
-              <li key={range.value}>
-                <label className="flex min-h-[44px] cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm text-slate-700 hover:bg-slate-50 lg:min-h-0">
-                  <input
-                    type="radio"
-                    name="price"
-                    value={range.value}
-                    checked={activePriceRange === range.value}
-                    onChange={(event) => onSelectPriceRange(event.target.value)}
-                    className="h-5 w-5 accent-brand-600 focus:ring-brand-500 lg:h-4 lg:w-4"
-                  />
-                  {range.label}
-                </label>
-              </li>
-            ))}
-          </ul>
-        </CollapsibleSection>
       </aside>
     </>
   );
@@ -184,15 +149,11 @@ export function ProductSidebar({
 
 ProductSidebar.propTypes = {
   activeCategory: PropTypes.string.isRequired,
-  activePriceRange: PropTypes.string.isRequired,
   categories: PropTypes.arrayOf(PropTypes.string).isRequired,
   isCategorySectionOpen: PropTypes.bool.isRequired,
   isOpen: PropTypes.bool.isRequired,
-  isPriceSectionOpen: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
   onSelectCategory: PropTypes.func.isRequired,
-  onSelectPriceRange: PropTypes.func.isRequired,
   onToggleCategorySection: PropTypes.func.isRequired,
-  onTogglePriceSection: PropTypes.func.isRequired,
   totalByCategory: PropTypes.func.isRequired,
 };

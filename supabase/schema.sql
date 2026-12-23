@@ -68,9 +68,25 @@ create table if not exists public.products (
   faq jsonb not null default '[]'::jsonb,              -- migration phase2_conversion
   reviews jsonb not null default '[]'::jsonb,          -- migration phase2_conversion
   benefits jsonb not null default '[]'::jsonb,         -- migration phase2_conversion
+  formats jsonb not null default '["pdf","imprimivel"]'::jsonb, -- migration product_categories_and_formats
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+-- Produto em várias categorias (muitos para muitos). products.category_id
+-- continua sendo a categoria PRINCIPAL; ver a migration
+-- 20261223000000_product_categories_and_formats.sql e lib/product-categories.js.
+create table if not exists public.product_categories (
+  product_id uuid not null references public.products (id) on delete cascade,
+  category_id uuid not null references public.categories (id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (product_id, category_id)
+);
+
+create index if not exists product_categories_category_id_idx
+  on public.product_categories (category_id);
+
+alter table public.product_categories enable row level security;
 
 create table if not exists public.orders (
   id uuid primary key default gen_random_uuid(),

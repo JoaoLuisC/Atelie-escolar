@@ -6,6 +6,16 @@ import { Button } from '../ui/Button';
 import { EmptyState } from '../ui/EmptyState';
 import { categoryLabel } from '../utils/category-label';
 
+/** Nomes de todas as categorias do produto, a principal primeiro. */
+function categoryNames(product, categories) {
+  const ids = Array.isArray(product.categoryIds) ? product.categoryIds.map(String) : [];
+  const names = ids
+    .map((id) => categories.find((category) => String(category.id) === id)?.name)
+    .filter(Boolean);
+  if (names.length <= 1) return categoryLabel(product.category);
+  return names.map((name) => categoryLabel(name)).join(', ');
+}
+
 export function ProductsTab({ products, categories, onCreate, onEdit, onToggleActive, onDelete }) {
   const [search, setSearch] = useState('');
   const [filterCategory, setFilterCategory] = useState('');
@@ -22,10 +32,14 @@ export function ProductsTab({ products, categories, onCreate, onEdit, onToggleAc
       )
         return false;
       if (filterCategory) {
-        const productCategoryId = String(product.categoryId || product.category_id || '');
+        // Um produto pode estar em várias categorias: casa com qualquer uma.
+        const productCategoryIds = (
+          product.categoryIds || [product.categoryId || product.category_id]
+        ).map((id) => String(id || ''));
         const productCategoryName = String(product.category || '');
         const matchesCategory =
-          productCategoryId === String(filterCategory) || productCategoryName === filterCategory;
+          productCategoryIds.includes(String(filterCategory)) ||
+          productCategoryName === filterCategory;
         if (!matchesCategory) return false;
       }
       if (filterActive === 'active' && product.active === false) return false;
@@ -111,7 +125,7 @@ export function ProductsTab({ products, categories, onCreate, onEdit, onToggleAc
                     ) : null}
                   </td>
                   <td className="px-3 py-3 text-slate-600 max-sm:order-3 max-sm:text-xs">
-                    {categoryLabel(product.category)}
+                    {categoryNames(product, categories)}
                   </td>
                   <td className="px-3 py-3 text-right font-semibold text-slate-900 max-sm:order-2">
                     {formatPrice(product.price)}
