@@ -28,6 +28,9 @@ module.exports = {
         },
       },
       fontFamily: {
+        // Nome da loja na barra do topo. 'Railey' é a fonte da arte (Canva); enquanto
+        // o arquivo dela não for auto-hospedado, quem aparece é a Pacifico.
+        brand: ['Railey', 'Pacifico', 'cursive'],
         display: ['Raleway', 'system-ui', 'sans-serif'],
         heading: ['Poppins', 'system-ui', 'sans-serif'],
         sans: ['Roboto', 'system-ui', 'sans-serif'],

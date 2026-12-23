@@ -253,7 +253,9 @@ export function Shell({ children, storeContent: previewContent = null }) {
               <EditableText
                 path="navigation.title"
                 value={navigation.title}
-                className={`min-w-0 bg-gradient-to-r from-brand-700 to-accent-pink bg-clip-text font-display ${navSize.text} font-extrabold leading-tight tracking-tight text-transparent ${brandReady ? '' : 'invisible'}`}
+                // Cursiva: o respiro (py/px) com margem negativa mantém a altura da barra e
+                // evita que o degradê recortado no texto corte as pontas das letras.
+                className={`-my-[0.3em] min-w-0 bg-gradient-to-r from-brand-700 to-accent-pink bg-clip-text px-[0.08em] py-[0.3em] font-brand ${navSize.text} font-normal leading-tight text-transparent ${brandReady ? '' : 'invisible'}`}
               >
                 {brandName}
               </EditableText>
