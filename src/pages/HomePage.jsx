@@ -17,7 +17,7 @@ import {
 } from '../constants/home-content';
 import { EditableText } from '../components/EditableText';
 import { useEditContext } from '../components/edit-context';
-import { SCHOOL_DOODLES } from '../components/SchoolDoodles';
+import { SCHOOL_DOODLES, SchoolPattern } from '../components/SchoolDoodles';
 
 // LOJA-13: o JSON-LD apontava para `profamarciarcardoso.com.br`, domínio que
 // não resolve DNS. A origem agora é a do próprio site no ar (a mesma que o
@@ -101,8 +101,8 @@ const SPREAD_POSITIONS = [
 ];
 // Respiro de baixo do banner no computador (o `lg:py-*` de `bannerPadding`)
 // e a altura do botão: com os dois se centraliza o enfeite na linha do botão.
-const BANNER_BOTTOM_PX = { small: 24, medium: 40, large: 80 };
-const CTA_HEIGHT_PX = 44;
+const BANNER_BOTTOM_PX = { small: 48, medium: 76, large: 124 };
+const CTA_HEIGHT_PX = 48;
 
 // No celular e no tablet não sobra faixa livre: os primeiros enfeites formam
 // uma fileira ao lado do botão — 2 nos celulares mais estreitos, 3 no celular,
@@ -113,9 +113,9 @@ const GROUPED_SIZE = { small: 40, medium: 50, large: 60 };
 // No celular a fileira fica na altura do botão: o respiro de baixo do banner
 // (o mesmo de `bannerPadding`) mais a folga para centralizar no botão.
 const GROUPED_BOTTOM = {
-  small: 'bottom-[26px] sm:bottom-5',
-  medium: 'bottom-[34px] sm:bottom-7',
-  large: 'bottom-[54px] sm:bottom-12',
+  small: 'bottom-[42px] sm:bottom-[38px]',
+  medium: 'bottom-[54px] sm:bottom-[50px]',
+  large: 'bottom-[78px] sm:bottom-[74px]',
 };
 
 /** O desenho de um enfeite: imagem enviada, emoji ou SVG. */
@@ -317,11 +317,13 @@ function HeroBlock({ hero, prefersReducedMotion }) {
   const banner = hero?.banner || {};
   const hasBanner = Boolean(banner.desktop);
   const textOverBanner = hasBanner && banner.textOverlay !== false;
-  // Banner baixo de propósito: os produtos têm de aparecer logo, sem rolar.
+  // Banner cerca de 30% maior que o original (título, botão e respiro), a
+  // pedido da dona da loja — ainda baixo o bastante para os produtos
+  // aparecerem sem rolar muito.
   const bannerPadding = {
-    small: 'py-5 lg:py-6',
-    medium: 'py-7 lg:py-10',
-    large: 'py-12 lg:py-20',
+    small: 'py-9 lg:py-12',
+    medium: 'py-12 lg:py-[4.75rem]',
+    large: 'py-[4.5rem] lg:py-[7.75rem]',
   };
   const imageAnimation = { fade: 'hero-image-fade', slide: 'hero-image-slide' };
   const selectedIcons = String(hero?.icons || '')
@@ -337,6 +339,9 @@ function HeroBlock({ hero, prefersReducedMotion }) {
   if (floatingImages.length) decorations = floatingImages.map((src) => ({ src }));
   else if (selectedIcons.length) decorations = selectedIcons.map((emoji) => ({ emoji }));
   const showDecorations = hero?.showIcons !== false;
+  // Sem emoji nem imagem enviada no painel, o enfeite é a ESTAMPA: os desenhos
+  // de material escolar repetidos, bem clarinhos, pelo fundo inteiro do banner.
+  const patterned = showDecorations && decorations === SCHOOL_DOODLES;
   const grouped = !hasImage && (hero?.textAlign || 'left') === 'left';
   const groupedSize = GROUPED_SIZE[hero?.iconSize] || GROUPED_SIZE.medium;
   const hasCta = !(hero && !hero.ctaLabel);
@@ -355,11 +360,11 @@ function HeroBlock({ hero, prefersReducedMotion }) {
   // Texto do banner (título, frase, botão): por cima da foto ou no bloco de sempre.
   const textBlock = hero ? (
     <div
-      className={`max-w-3xl ${HERO_BLOCK_ALIGN[hero.textAlign] || ''}`}
+      className={`max-w-4xl ${HERO_BLOCK_ALIGN[hero.textAlign] || ''}`}
       style={{ textAlign: hero.textAlign || 'left' }}
     >
       <h1
-        className={`font-display text-2xl font-extrabold leading-tight sm:text-3xl lg:text-4xl ${
+        className={`font-display text-3xl font-extrabold leading-tight sm:text-4xl lg:text-[2.625rem] ${
           textOverBanner ? 'text-white drop-shadow' : 'text-slate-900'
         }`}
       >
@@ -372,7 +377,7 @@ function HeroBlock({ hero, prefersReducedMotion }) {
           path="hero.subtitle"
           value={hero.subtitle}
           as="p"
-          className={`mt-3 whitespace-pre-line text-base sm:text-lg ${
+          className={`mt-3 whitespace-pre-line text-lg sm:text-xl ${
             textOverBanner ? 'text-white/90' : 'text-slate-600'
           }`}
         >
@@ -381,10 +386,10 @@ function HeroBlock({ hero, prefersReducedMotion }) {
       ) : null}
 
       {hero.ctaLabel ? (
-        <div className={`mt-5 flex flex-wrap gap-3 ${HERO_BUTTON_ALIGN[hero.textAlign] || ''}`}>
+        <div className={`mt-6 flex flex-wrap gap-3 ${HERO_BUTTON_ALIGN[hero.textAlign] || ''}`}>
           <SmartLink
             to={hero.ctaLink || ROUTES.produtos}
-            className="inline-flex min-h-[48px] items-center gap-2 rounded-xl bg-gradient-to-br from-brand-600 to-brand-800 px-6 py-2.5 text-base font-semibold text-white shadow-brand transition hover:scale-105 sm:min-h-[44px] sm:px-5 sm:text-sm"
+            className="inline-flex min-h-[48px] items-center gap-2 rounded-xl bg-gradient-to-br from-brand-600 to-brand-800 px-6 py-2.5 text-base font-semibold text-white shadow-brand transition hover:scale-105"
           >
             <EditableText path="hero.ctaLabel" value={hero.ctaLabel}>
               {hero.ctaLabel}
@@ -395,7 +400,7 @@ function HeroBlock({ hero, prefersReducedMotion }) {
       ) : null}
     </div>
   ) : (
-    <div aria-busy="true" aria-label="Carregando" className="max-w-3xl space-y-3">
+    <div aria-busy="true" aria-label="Carregando" className="max-w-4xl space-y-3">
       <div className="h-8 w-11/12 animate-pulse rounded-lg bg-white/70" />
       <div className="h-8 w-2/3 animate-pulse rounded-lg bg-white/70" />
       <div className="mt-5 h-10 w-36 animate-pulse rounded-xl bg-white/70" />
@@ -461,7 +466,11 @@ function HeroBlock({ hero, prefersReducedMotion }) {
         </>
       )}
 
-      {showDecorations && !grouped ? (
+      {patterned ? (
+        <SchoolPattern className="pointer-events-none absolute inset-0 h-full w-full" />
+      ) : null}
+
+      {showDecorations && !patterned && !grouped ? (
         <div aria-hidden="true" className="pointer-events-none absolute inset-0 hidden sm:block">
           {decorations.slice(0, SCATTERED_POSITIONS.length).map((item, i) => {
             const px = imageSize[hero?.iconSize] || imageSize.medium;
@@ -481,7 +490,7 @@ function HeroBlock({ hero, prefersReducedMotion }) {
         </div>
       ) : null}
 
-      {showDecorations && grouped ? (
+      {showDecorations && !patterned && grouped ? (
         <div aria-hidden="true" className="pointer-events-none absolute inset-0">
           {decorations.slice(0, SPREAD_POSITIONS.length).map((item, i) => {
             const spot = SPREAD_POSITIONS[i];
@@ -519,7 +528,7 @@ function HeroBlock({ hero, prefersReducedMotion }) {
       >
         {textBlock}
 
-        {grouped && showDecorations ? (
+        {grouped && showDecorations && !patterned ? (
           // Sem botão não há linha livre ao lado dele: a fileira some, para não
           // cair em cima do título.
           <div

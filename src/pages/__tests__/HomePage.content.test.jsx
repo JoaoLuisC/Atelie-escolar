@@ -133,15 +133,19 @@ describe('HomePage · banner com foto, degradê e enfeites', () => {
     expect(section.style.background).toContain('rgb(51, 51, 51)');
   });
 
-  it('sem nada configurado, os enfeites são os desenhos de material escolar — sem estrela', async () => {
+  it('sem nada configurado, o enfeite é a estampa de material escolar no fundo — sem estrela', async () => {
     fetchHomeContent.mockResolvedValue({});
     renderHome();
 
     const h1 = await screen.findByRole('heading', { level: 1 });
     const hero = h1.closest('section');
-    // Sem coruja: são 8 desenhos (SVG), sortidos pela faixa no computador.
+    // Uma estampa só (SVG) cobrindo o banner, com a coruja e os 8 desenhos.
+    const pattern = hero.querySelector('[data-testid="hero-pattern"]');
+    expect(pattern).not.toBeNull();
+    expect(pattern).toHaveAttribute('aria-hidden', 'true');
+    expect(pattern.querySelector('image')).toHaveAttribute('href', '/enfeites/coruja.webp');
+    expect(pattern.querySelectorAll('pattern svg').length).toBeGreaterThanOrEqual(8);
     expect(hero.querySelector('img')).toBeNull();
-    expect(hero.querySelectorAll('svg').length).toBeGreaterThanOrEqual(8);
     expect(hero).not.toHaveTextContent('⭐');
   });
 

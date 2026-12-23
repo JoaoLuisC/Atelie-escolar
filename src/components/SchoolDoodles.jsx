@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import PropTypes from 'prop-types';
 
 // ════════════════════════════════════════════════════════════════════
@@ -12,9 +13,9 @@ import PropTypes from 'prop-types';
 // (maçã, tesoura), rosa (régua, caderno) e verde (mochila, apontador).
 // ════════════════════════════════════════════════════════════════════
 
-function Frame({ className, children }) {
+function Frame({ className, children, ...rest }) {
   return (
-    <svg viewBox="0 0 64 64" className={className} aria-hidden="true" focusable="false">
+    <svg viewBox="0 0 64 64" className={className} aria-hidden="true" focusable="false" {...rest}>
       {children}
     </svg>
   );
@@ -27,9 +28,9 @@ Frame.propTypes = {
 
 const doodlePropTypes = { className: PropTypes.string };
 
-function Scissors({ className }) {
+function Scissors({ className, ...rest }) {
   return (
-    <Frame className={className}>
+    <Frame className={className} {...rest}>
       <path d="M33.5 31 39.6 56.4a2.3 2.3 0 0 1-4.3 1.5L27 36.5z" fill="#8b95a1" />
       <path d="M30.5 31 24.4 56.4a2.3 2.3 0 0 0 4.3 1.5L37 36.5z" fill="#aeb7c2" />
       <path d="M39.5 27 30 37.5" stroke="#dc2626" strokeWidth="7" strokeLinecap="round" />
@@ -60,9 +61,9 @@ function Scissors({ className }) {
 }
 Scissors.propTypes = doodlePropTypes;
 
-function Sharpener({ className }) {
+function Sharpener({ className, ...rest }) {
   return (
-    <Frame className={className}>
+    <Frame className={className} {...rest}>
       <path d="M10 25 38 13l18 8-28 13z" fill="#16a34a" />
       <path d="M16 25.2 38 15.8 49.5 21l-22 9.6z" fill="#e8edf2" />
       <path d="M16 25.2 38 15.8l1.6.7L17.8 26z" fill="#c3ccd6" />
@@ -81,9 +82,9 @@ function Sharpener({ className }) {
 }
 Sharpener.propTypes = doodlePropTypes;
 
-function OpenBook({ className }) {
+function OpenBook({ className, ...rest }) {
   return (
-    <Frame className={className}>
+    <Frame className={className} {...rest}>
       <path d="M3 19.5 32 25l29-5.5v29L32 54 3 48.5z" fill="#facc15" />
       <path d="M3 46 32 51.5 61 46v2.5L32 54 3 48.5z" fill="#eab308" />
       <path d="M6.5 15.5C16 12 25.5 14 32 20.5v28C25.5 42.5 16 41 6.5 44z" fill="#fffdf7" />
@@ -108,9 +109,9 @@ function OpenBook({ className }) {
 }
 OpenBook.propTypes = doodlePropTypes;
 
-function Ruler({ className }) {
+function Ruler({ className, ...rest }) {
   return (
-    <Frame className={className}>
+    <Frame className={className} {...rest}>
       <g transform="rotate(-45 32 32)">
         <rect x="2" y="23" width="60" height="18" rx="3.5" fill="#f9a8d4" />
         <path
@@ -133,9 +134,9 @@ function Ruler({ className }) {
 }
 Ruler.propTypes = doodlePropTypes;
 
-function Notebook({ className }) {
+function Notebook({ className, ...rest }) {
   return (
-    <Frame className={className}>
+    <Frame className={className} {...rest}>
       <rect x="14" y="8" width="41" height="49" rx="5" fill="#f472b6" />
       <rect x="44" y="8" width="4.5" height="49" fill="#5eead4" />
       <rect x="21" y="15" width="19" height="10" rx="2.5" fill="#fef3c7" />
@@ -162,9 +163,9 @@ function Notebook({ className }) {
 }
 Notebook.propTypes = doodlePropTypes;
 
-function Pencil({ className }) {
+function Pencil({ className, ...rest }) {
   return (
-    <Frame className={className}>
+    <Frame className={className} {...rest}>
       <g transform="rotate(-45 32 32)">
         <rect x="2" y="26" width="8" height="12" rx="2.5" fill="#f472b6" />
         <rect x="8" y="26" width="5" height="12" fill="#cbd5e1" />
@@ -178,9 +179,9 @@ function Pencil({ className }) {
 }
 Pencil.propTypes = doodlePropTypes;
 
-function Apple({ className }) {
+function Apple({ className, ...rest }) {
   return (
-    <Frame className={className}>
+    <Frame className={className} {...rest}>
       <path
         d="M32 21c-6-5.5-21-3-21 13 0 12 8.5 23 14.5 23 3 0 4.3-1.5 6.5-1.5S35.5 57 38.5 57C44.5 57 53 46 53 34c0-16-15-18.5-21-13z"
         fill="#ef4444"
@@ -205,9 +206,9 @@ function Apple({ className }) {
 }
 Apple.propTypes = doodlePropTypes;
 
-function Backpack({ className }) {
+function Backpack({ className, ...rest }) {
   return (
-    <Frame className={className}>
+    <Frame className={className} {...rest}>
       <path
         d="M24 15c0-5.5 3.5-9 8-9s8 3.5 8 9"
         fill="none"
@@ -242,3 +243,95 @@ export const SCHOOL_DOODLES = Object.freeze([
   { id: 'caderno', Doodle: Notebook },
   { id: 'apontador', Doodle: Sharpener },
 ]);
+
+// ════════════════════════════════════════════════════════════════════
+// Estampa do banner: os mesmos desenhos, mais a coruja da marca, repetidos
+// pelo fundo inteiro e bem clarinhos — a cor do banner (o rosa escolhido no
+// painel) continua mandando e o título segue legível por cima.
+//
+// É um <pattern> de SVG: um azulejo de 520 × 380 (mostrado a 75%) que se repete sozinho em
+// qualquer largura de tela. Nada pode passar da borda do azulejo (seria
+// cortado na emenda).
+// ════════════════════════════════════════════════════════════════════
+
+const PATTERN_TILE = { width: 520, height: 380 };
+// [desenho, x, y, tamanho, giro em graus]
+const PATTERN_ITEMS = [
+  [Sharpener, 24, 10, 44, -8],
+  [Pencil, 176, 8, 52, 8],
+  [Ruler, 326, 6, 54, 0],
+  [Backpack, 448, 24, 50, 0],
+  [Scissors, 110, 106, 58, 12],
+  [OpenBook, 262, 112, 62, -6],
+  [Apple, 384, 96, 44, 0],
+  [Notebook, 440, 170, 54, 8],
+  [Apple, 40, 236, 46, -6],
+  [Ruler, 132, 280, 52, 0],
+  [Sharpener, 262, 250, 44, 6],
+  [Pencil, 352, 262, 52, -10],
+  [OpenBook, 440, 304, 58, 4],
+  [Notebook, 200, 318, 50, -8],
+];
+// Coraçõezinhos pontilhados com um rabicho, entre um desenho e outro.
+const PATTERN_HEART =
+  'M0 12c-10-14 8-22 14-8 6-14 24-6 14 8-4 6-10 10-14 14-4-4-10-8-14-14zM-44 34c16 6 32 0 42-16M30 14c12-6 26-4 34 6';
+const PATTERN_HEARTS = [
+  [196, 196],
+  [56, 336],
+  [372, 196],
+];
+
+export function SchoolPattern({ className, opacity = 0.24 }) {
+  const id = useId();
+  return (
+    <svg
+      className={className}
+      width="100%"
+      height="100%"
+      aria-hidden="true"
+      focusable="false"
+      data-testid="hero-pattern"
+    >
+      <defs>
+        <pattern
+          id={id}
+          patternUnits="userSpaceOnUse"
+          patternTransform="scale(0.75)"
+          {...PATTERN_TILE}
+        >
+          <image href="/enfeites/coruja.webp" x="30" y="92" width="88" height="88" />
+          <path
+            d="M152 96l-3-12M164 100l8-10"
+            fill="none"
+            stroke="#a855f7"
+            strokeWidth="3"
+            strokeLinecap="round"
+          />
+          {PATTERN_ITEMS.map(([Doodle, x, y, size, turn], i) => (
+            <g key={i} transform={`rotate(${turn} ${x + size / 2} ${y + size / 2})`}>
+              <Doodle x={x} y={y} width={size} height={size} />
+            </g>
+          ))}
+          {PATTERN_HEARTS.map(([x, y], i) => (
+            <path
+              key={i}
+              d={PATTERN_HEART}
+              transform={`translate(${x} ${y})`}
+              fill="none"
+              stroke="#ec4899"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+              strokeDasharray="5 6"
+            />
+          ))}
+        </pattern>
+      </defs>
+      <rect width="100%" height="100%" fill={`url(#${id})`} opacity={opacity} />
+    </svg>
+  );
+}
+
+SchoolPattern.propTypes = {
+  className: PropTypes.string,
+  opacity: PropTypes.number,
+};

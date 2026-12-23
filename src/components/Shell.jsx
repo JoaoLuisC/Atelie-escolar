@@ -71,6 +71,7 @@ const NAV_SIZES = {
   small: {
     pad: 'py-1.5',
     logo: 'h-8',
+    logoFull: '-my-1.5 h-14',
     text: 'text-base sm:text-lg',
     link: 'px-3 py-2 text-sm',
     button: 'h-11 w-11',
@@ -79,6 +80,7 @@ const NAV_SIZES = {
   medium: {
     pad: 'py-2 sm:py-4',
     logo: 'h-9 sm:h-11',
+    logoFull: '-my-2 h-[60px] sm:-my-4 sm:h-20',
     text: 'text-lg sm:text-2xl',
     link: 'px-3.5 py-2.5 text-base',
     button: 'h-11 w-11 sm:h-12 sm:w-12',
@@ -87,6 +89,7 @@ const NAV_SIZES = {
   large: {
     pad: 'py-3 sm:py-8',
     logo: 'h-10 sm:h-14',
+    logoFull: '-my-3 h-[68px] sm:-my-8 sm:h-[120px]',
     text: 'text-lg sm:text-3xl',
     link: 'px-3 py-2.5 text-base xl:px-4 xl:py-3 xl:text-lg',
     button: 'h-11 w-11 sm:h-14 sm:w-14',
@@ -96,6 +99,9 @@ const NAV_SIZES = {
 
 // Logo redondo da loja, à esquerda do nome na barra do topo. Uma imagem
 // enviada no painel ("Página da loja") entra no lugar dele.
+// O redondo ocupa a ALTURA INTEIRA da barra, encostando em cima e embaixo
+// (`logoFull`: a altura do conteúdo mais o respiro, que a margem negativa
+// devolve). A imagem enviada segue com a altura contida de `logo`.
 const DEFAULT_NAV_LOGO = '/logo-redonda.png';
 
 /**
@@ -279,7 +285,7 @@ export function Shell({ children, storeContent: previewContent = null }) {
             <img
               src={navigation.logoUrl || DEFAULT_NAV_LOGO}
               alt=""
-              className={`${navSize.logo} w-auto max-w-[45vw] shrink-0 object-contain sm:max-w-[16rem]`}
+              className={`${navigation.logoUrl ? navSize.logo : navSize.logoFull} w-auto max-w-[45vw] shrink-0 object-contain sm:max-w-[16rem]`}
             />
             {showBrandName ? (
               <EditableText

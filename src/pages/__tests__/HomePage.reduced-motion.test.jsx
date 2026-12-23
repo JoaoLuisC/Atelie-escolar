@@ -19,7 +19,9 @@ import { HomePage } from '../HomePage';
 // ════════════════════════════════════════════════════════════════════
 
 vi.mock('../../services/products', () => ({
-  fetchHomeContent: vi.fn(async () => ({})),
+  // Com emojis no banner: são eles que flutuam. A estampa padrão (sem nada
+  // configurado) é parada, então não serviria para este teste.
+  fetchHomeContent: vi.fn(async () => ({ hero: { icons: '🍎, 🎒' } })),
   fetchHomeSections: vi.fn(async () => []),
   fetchProducts: vi.fn(async () => []),
 }));
@@ -78,7 +80,7 @@ describe('HomePage · prefers-reduced-motion (D5)', () => {
     vi.restoreAllMocks();
   });
 
-  it('com a preferência LIGADA, nenhuma animação inline sai no PRIMEIRO render', () => {
+  it('com a preferência LIGADA, nenhuma animação inline sai no PRIMEIRO render', async () => {
     // Sem `await` de propósito: o ponto é que o valor certo já vale antes de
     // qualquer efeito rodar.
     instalarMatchMedia(true);
@@ -90,9 +92,13 @@ describe('HomePage · prefers-reduced-motion (D5)', () => {
     );
 
     expect(elementosAnimados(container)).toEqual([]);
+
+    // Nem depois que a configuração chega e os enfeites aparecem.
+    await screen.findAllByText('🍎');
+    expect(elementosAnimados(container)).toEqual([]);
   });
 
-  it('com a preferência DESLIGADA, as animações saem', () => {
+  it('com a preferência DESLIGADA, as animações saem', async () => {
     instalarMatchMedia(false);
 
     const { container } = render(
@@ -101,10 +107,11 @@ describe('HomePage · prefers-reduced-motion (D5)', () => {
       </MemoryRouter>,
     );
 
+    await screen.findAllByText('🍎');
     expect(elementosAnimados(container).length).toBeGreaterThan(0);
   });
 
-  it('reage à MUDANÇA da preferência sem remontar', () => {
+  it('reage à MUDANÇA da preferência sem remontar', async () => {
     const media = instalarMatchMedia(false);
 
     const { container } = render(
@@ -112,6 +119,7 @@ describe('HomePage · prefers-reduced-motion (D5)', () => {
         <HomePage />
       </MemoryRouter>,
     );
+    await screen.findAllByText('🍎');
     expect(elementosAnimados(container).length).toBeGreaterThan(0);
 
     // `act` porque a mudança vem de FORA do React (a media query), e é
