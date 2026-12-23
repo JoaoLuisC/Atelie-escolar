@@ -826,7 +826,7 @@ export function HomeContentEditor({ onDirtyChange }) {
                   label="Emojis"
                   value={content.hero.icons}
                   onChange={(v) => update('hero', 'icons', v)}
-                  help="Separe por vírgula, por exemplo: 📚, ✏️, 🎨. Vazio = os desenhos padrão (lápis, maçã, régua, mochila, livro, tesoura, caderno e apontador). Com imagens enviadas abaixo, os emojis não aparecem."
+                  help="Separe por vírgula, por exemplo: 📚, ✏️, 🎨. Vazio = a estampa padrão (coruja e material escolar, bem clarinha, no fundo do banner). Com imagens enviadas abaixo, os emojis não aparecem."
                   maxLength={100}
                 />
                 <div className="rounded-lg border border-slate-200 bg-white p-3">
