@@ -281,8 +281,13 @@ const PATTERN_HEARTS = [
   [372, 196],
 ];
 
-export function SchoolPattern({ className, opacity = 0.24 }) {
+// `holes`: retângulos (em px, a partir do canto do banner) onde a estampa
+// NÃO aparece — as linhas do título, a frase e o botão —, com a borda
+// esfumada. Assim nenhum desenho fica atrás das letras.
+export function SchoolPattern({ className, opacity = 0.16, holes = [] }) {
   const id = useId();
+  const maskId = `${id}-mask`;
+  const blurId = `${id}-blur`;
   return (
     <svg
       className={className}
@@ -325,8 +330,25 @@ export function SchoolPattern({ className, opacity = 0.24 }) {
             />
           ))}
         </pattern>
+        <filter id={blurId} filterUnits="userSpaceOnUse" x="0" y="0" width="100%" height="100%">
+          <feGaussianBlur stdDeviation="7" />
+        </filter>
+        <mask id={maskId} maskUnits="userSpaceOnUse" x="0" y="0" width="100%" height="100%">
+          <rect width="100%" height="100%" fill="#fff" />
+          <g filter={`url(#${blurId})`}>
+            {holes.map((hole, i) => (
+              <rect key={i} {...hole} rx="14" fill="#000" />
+            ))}
+          </g>
+        </mask>
       </defs>
-      <rect width="100%" height="100%" fill={`url(#${id})`} opacity={opacity} />
+      <rect
+        width="100%"
+        height="100%"
+        fill={`url(#${id})`}
+        opacity={opacity}
+        mask={`url(#${maskId})`}
+      />
     </svg>
   );
 }
@@ -334,4 +356,12 @@ export function SchoolPattern({ className, opacity = 0.24 }) {
 SchoolPattern.propTypes = {
   className: PropTypes.string,
   opacity: PropTypes.number,
+  holes: PropTypes.arrayOf(
+    PropTypes.shape({
+      x: PropTypes.number,
+      y: PropTypes.number,
+      width: PropTypes.number,
+      height: PropTypes.number,
+    }),
+  ),
 };
