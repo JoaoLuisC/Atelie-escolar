@@ -101,8 +101,8 @@ const SPREAD_POSITIONS = [
 ];
 // Respiro de baixo do banner no computador (o `lg:py-*` de `bannerPadding`)
 // e a altura do botão: com os dois se centraliza o enfeite na linha do botão.
-const BANNER_BOTTOM_PX = { small: 48, medium: 76, large: 124 };
-const CTA_HEIGHT_PX = 48;
+const BANNER_BOTTOM_PX = { small: 144, medium: 160, large: 192 };
+const CTA_HEIGHT_PX = 64;
 
 // No celular e no tablet não sobra faixa livre: os primeiros enfeites formam
 // uma fileira ao lado do botão — 2 nos celulares mais estreitos, 3 no celular,
@@ -113,9 +113,9 @@ const GROUPED_SIZE = { small: 40, medium: 50, large: 60 };
 // No celular a fileira fica na altura do botão: o respiro de baixo do banner
 // (o mesmo de `bannerPadding`) mais a folga para centralizar no botão.
 const GROUPED_BOTTOM = {
-  small: 'bottom-[42px] sm:bottom-[38px]',
-  medium: 'bottom-[54px] sm:bottom-[50px]',
-  large: 'bottom-[78px] sm:bottom-[74px]',
+  small: 'bottom-[106px] sm:bottom-[102px]',
+  medium: 'bottom-[122px] sm:bottom-[118px]',
+  large: 'bottom-[138px] sm:bottom-[134px]',
 };
 
 /** O desenho de um enfeite: imagem enviada, emoji ou SVG. */
@@ -239,11 +239,38 @@ const HIGHLIGHT_STYLES = [
   'bg-gradient-to-r from-emerald-500 to-accent-sky bg-clip-text text-transparent',
 ];
 
-/** Título com os trechos entre *asteriscos* coloridos. */
-function HighlightedText({ value, single = false }) {
+/**
+ * Título com os trechos entre *asteriscos* coloridos. Com `script` (título do
+ * banner) o destaque sai em letra cursiva roxa, com um traço lilás embaixo.
+ */
+function HighlightedText({ value, single = false, script = false }) {
   let highlightIndex = 0;
   return splitHighlights(value).map((part, index) => {
     if (!part.highlight) return <span key={index}>{part.text}</span>;
+    if (script) {
+      return (
+        <span
+          key={index}
+          className="relative inline-block whitespace-nowrap font-script text-[1.15em] font-normal leading-none text-brand-700"
+        >
+          {part.text}
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 300 16"
+            preserveAspectRatio="none"
+            className="absolute -bottom-[0.22em] left-0 h-[0.22em] w-full"
+          >
+            <path
+              d="M4 10C70 2 160 2 296 8"
+              fill="none"
+              stroke="#d4b8ff"
+              strokeWidth="7"
+              strokeLinecap="round"
+            />
+          </svg>
+        </span>
+      );
+    }
     const className = single
       ? 'text-brand-600'
       : HIGHLIGHT_STYLES[highlightIndex++ % HIGHLIGHT_STYLES.length];
@@ -258,6 +285,7 @@ function HighlightedText({ value, single = false }) {
 HighlightedText.propTypes = {
   value: PropTypes.string,
   single: PropTypes.bool,
+  script: PropTypes.bool,
 };
 
 /** Link interno vira <Link>; externo (https) vira <a> em nova aba. */
@@ -356,7 +384,7 @@ Marquee.propTypes = {
  * esperam a configuração chegar (`hero === null`), com um esqueleto no lugar,
  * para não piscar o texto padrão antes do texto salvo pela admin.
  */
-function HeroBlock({ hero, prefersReducedMotion }) {
+function HeroBlock({ hero, prefersReducedMotion, underNav = false }) {
   const { editing } = useEditContext();
   const hasImage = Boolean(hero?.imageUrl);
   const colors = heroGradientStops(hero);
@@ -372,13 +400,11 @@ function HeroBlock({ hero, prefersReducedMotion }) {
   const banner = hero?.banner || {};
   const hasBanner = Boolean(banner.desktop);
   const textOverBanner = hasBanner && banner.textOverlay !== false;
-  // Banner cerca de 30% maior que o original (título, botão e respiro), a
-  // pedido da dona da loja — ainda baixo o bastante para os produtos
-  // aparecerem sem rolar muito.
+  // O respiro de baixo é maior que o de cima: ali fica a onda branca.
   const bannerPadding = {
-    small: 'py-9 lg:py-12',
-    medium: 'py-12 lg:py-[4.75rem]',
-    large: 'py-[4.5rem] lg:py-[7.75rem]',
+    small: 'pt-8 pb-24 lg:pt-12 lg:pb-36',
+    medium: 'pt-12 pb-28 lg:pt-16 lg:pb-40',
+    large: 'pt-16 pb-32 lg:pt-24 lg:pb-48',
   };
   const imageAnimation = { fade: 'hero-image-fade', slide: 'hero-image-slide' };
   const selectedIcons = String(hero?.icons || '')
@@ -405,6 +431,10 @@ function HeroBlock({ hero, prefersReducedMotion }) {
     hero ? [hero.title, hero.subtitle, hero.ctaLabel, hero.textAlign, editing].join('|') : '',
   );
   const grouped = !hasImage && (hero?.textAlign || 'left') === 'left';
+  // Livros e lápis à direita do texto: a ilustração padrão do banner. Some se a
+  // loja enviou uma imagem própria, se o texto não está à esquerda (não sobra
+  // lado livre) ou se há emojis/imagens de enfeite ocupando aquele lado.
+  const showIllustration = grouped && (patterned || !showDecorations);
   const groupedSize = GROUPED_SIZE[hero?.iconSize] || GROUPED_SIZE.medium;
   const hasCta = !(hero && !hero.ctaLabel);
   // Altura (por baixo) que centraliza um enfeite na linha do botão.
@@ -423,16 +453,16 @@ function HeroBlock({ hero, prefersReducedMotion }) {
   const textBlock = hero ? (
     <div
       ref={textRef}
-      className={`max-w-4xl ${HERO_BLOCK_ALIGN[hero.textAlign] || ''}`}
+      className={`max-w-4xl ${showIllustration ? 'lg:max-w-[min(56rem,calc(100%-23rem))]' : ''} ${HERO_BLOCK_ALIGN[hero.textAlign] || ''}`}
       style={{ textAlign: hero.textAlign || 'left' }}
     >
       <h1
-        className={`font-display text-3xl font-extrabold leading-tight sm:text-4xl lg:text-[2.625rem] ${
-          textOverBanner ? 'text-white drop-shadow' : 'text-slate-900'
+        className={`font-rounded text-[1.75rem] font-black leading-[1.18] sm:text-4xl sm:leading-[1.16] lg:text-[2.75rem] xl:text-[3.25rem] ${
+          textOverBanner ? 'text-white drop-shadow' : 'text-brand-900'
         }`}
       >
         <EditableText path="hero.title" value={hero.title}>
-          <HighlightedText value={hero.title} />
+          <HighlightedText value={hero.title} script={!textOverBanner} />
         </EditableText>
       </h1>
       {hero.subtitle || editing ? (
@@ -440,8 +470,8 @@ function HeroBlock({ hero, prefersReducedMotion }) {
           path="hero.subtitle"
           value={hero.subtitle}
           as="p"
-          className={`mt-3 whitespace-pre-line text-lg sm:text-xl ${
-            textOverBanner ? 'text-white/90' : 'text-slate-600'
+          className={`mt-4 max-w-xl whitespace-pre-line font-rounded text-lg font-semibold leading-snug sm:text-xl lg:text-2xl ${
+            textOverBanner ? 'text-white/90' : 'text-brand-900'
           }`}
         >
           {hero.subtitle}
@@ -452,21 +482,21 @@ function HeroBlock({ hero, prefersReducedMotion }) {
         <div className={`mt-6 flex flex-wrap gap-3 ${HERO_BUTTON_ALIGN[hero.textAlign] || ''}`}>
           <SmartLink
             to={hero.ctaLink || ROUTES.produtos}
-            className="inline-flex min-h-[48px] items-center gap-2 rounded-xl bg-gradient-to-br from-brand-600 to-brand-800 px-6 py-2.5 text-base font-semibold text-white shadow-brand transition hover:scale-105"
+            className="inline-flex min-h-[56px] items-center gap-3 rounded-full bg-brand-800 px-7 py-2.5 font-rounded text-lg font-extrabold text-white shadow-[0_10px_22px_-10px_rgba(70,33,122,0.7)] transition hover:scale-105 hover:bg-brand-900 lg:min-h-[64px] lg:gap-4 lg:px-9 lg:text-2xl"
           >
             <EditableText path="hero.ctaLabel" value={hero.ctaLabel}>
               {hero.ctaLabel}
             </EditableText>{' '}
-            <i className="bi bi-arrow-right" />
+            <i className="bi bi-arrow-right" aria-hidden="true" />
           </SmartLink>
         </div>
       ) : null}
     </div>
   ) : (
     <div aria-busy="true" aria-label="Carregando" className="max-w-4xl space-y-3">
-      <div className="h-8 w-11/12 animate-pulse rounded-lg bg-white/70" />
-      <div className="h-8 w-2/3 animate-pulse rounded-lg bg-white/70" />
-      <div className="mt-5 h-10 w-36 animate-pulse rounded-xl bg-white/70" />
+      <div className="h-10 w-11/12 max-w-2xl animate-pulse rounded-lg bg-white/70" />
+      <div className="h-10 w-2/3 max-w-md animate-pulse rounded-lg bg-white/70" />
+      <div className="mt-6 h-14 w-64 animate-pulse rounded-full bg-white/70" />
     </div>
   );
 
@@ -510,7 +540,9 @@ function HeroBlock({ hero, prefersReducedMotion }) {
   return (
     <section
       ref={sectionRef}
-      className="relative overflow-hidden bg-gradient-to-br from-brand-100 via-white to-sky-50"
+      className={`relative overflow-hidden bg-gradient-to-br from-brand-100 via-white to-sky-50 ${
+        underNav ? '-mt-[var(--nav-h)] pt-[var(--nav-h)]' : ''
+      }`}
       style={{ background: backgrounds[hero?.backgroundStyle] }}
     >
       {(!hero || hero.backgroundStyle === 'default') && (
@@ -536,6 +568,21 @@ function HeroBlock({ hero, prefersReducedMotion }) {
           holes={textHoles}
         />
       ) : null}
+
+      {/* Onda branca na base do banner. */}
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 1440 120"
+        preserveAspectRatio="none"
+        className="pointer-events-none absolute inset-x-0 bottom-0 h-14 w-full lg:h-28"
+      >
+        <path
+          d="M0 60C240 10 420 100 720 60C1000 20 1200 90 1440 40V120H0z"
+          fill="#fff"
+          fillOpacity="0.5"
+        />
+        <path d="M0 88C300 44 520 122 800 82C1080 44 1260 112 1440 72V120H0z" fill="#fff" />
+      </svg>
 
       {showDecorations && !patterned && !grouped ? (
         <div aria-hidden="true" className="pointer-events-none absolute inset-0 hidden sm:block">
@@ -595,6 +642,35 @@ function HeroBlock({ hero, prefersReducedMotion }) {
       >
         {textBlock}
 
+        {showIllustration ? (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute bottom-6 right-2 hidden lg:block xl:right-4"
+          >
+            <svg
+              viewBox="0 0 360 300"
+              className="absolute bottom-2 right-[78%] h-[220px] w-[264px] overflow-visible xl:h-[300px] xl:w-[360px]"
+            >
+              <path
+                d="M0 270C80 270 120 210 70 170C30 140-20 190 30 220C90 255 240 190 250 70C254 20 310-6 358 14"
+                fill="none"
+                stroke="#9B5DE5"
+                strokeWidth="3"
+                strokeLinecap="round"
+                strokeDasharray="7 9"
+              />
+            </svg>
+            <img
+              src="/enfeites/livros-e-lapis.webp"
+              alt=""
+              width="420"
+              height="420"
+              decoding="async"
+              className="relative h-[320px] w-[320px] xl:h-[420px] xl:w-[420px]"
+            />
+          </div>
+        ) : null}
+
         {grouped && showDecorations && !patterned ? (
           // Sem botão não há linha livre ao lado dele: a fileira some, para não
           // cair em cima do título.
@@ -635,6 +711,8 @@ function HeroBlock({ hero, prefersReducedMotion }) {
 }
 
 HeroBlock.propTypes = {
+  // Primeiro bloco da página: o fundo sobe por trás da barra flutuante do topo.
+  underNav: PropTypes.bool,
   hero: PropTypes.shape({
     title: PropTypes.string,
     subtitle: PropTypes.string,
@@ -1225,11 +1303,20 @@ export function HomePage({ previewContent = null, embedded = false }) {
     );
   }
 
+  // O banner só sobe por trás da barra quando é o primeiro bloco visível. Na
+  // edição cada bloco tem moldura, e ele fica no lugar.
+  const firstBlockId = content?.blocks.find((block) => block.enabled)?.id;
+
   function renderBlock(id) {
     switch (id) {
       case 'hero':
         return (
-          <HeroBlock key="hero" hero={effective.hero} prefersReducedMotion={prefersReducedMotion} />
+          <HeroBlock
+            key="hero"
+            hero={effective.hero}
+            prefersReducedMotion={prefersReducedMotion}
+            underNav={!editing && firstBlockId === 'hero'}
+          />
         );
       case 'marquee':
         return effective.marquee.items?.length ? (
@@ -1259,7 +1346,7 @@ export function HomePage({ previewContent = null, embedded = false }) {
       ))
   ) : (
     // Configuração ainda chegando: só o fundo do hero, com esqueleto.
-    <HeroBlock hero={null} prefersReducedMotion={prefersReducedMotion} />
+    <HeroBlock hero={null} prefersReducedMotion={prefersReducedMotion} underNav />
   );
 
   // Prévia do painel: a página inteira, com cabeçalho e rodapé do rascunho,
