@@ -43,7 +43,8 @@ describe('HomePage · conteúdo configurável', () => {
 
     const h1 = await screen.findByRole('heading', { level: 1 });
     expect(h1).toHaveTextContent('Materiais com amor');
-    expect(screen.getByText('amor').className).toMatch(/bg-clip-text/);
+    // No banner o destaque sai em letra cursiva.
+    expect(screen.getByText('amor').className).toMatch(/font-script/);
   });
 
   it('bloco desligado não aparece', async () => {
@@ -145,7 +146,11 @@ describe('HomePage · banner com foto, degradê e enfeites', () => {
     expect(pattern).toHaveAttribute('aria-hidden', 'true');
     expect(pattern.querySelector('image')).toHaveAttribute('href', '/enfeites/coruja.webp');
     expect(pattern.querySelectorAll('pattern svg').length).toBeGreaterThanOrEqual(8);
-    expect(hero.querySelector('img')).toBeNull();
+    // A única imagem é a ilustração de livros e lápis, decorativa.
+    const images = hero.querySelectorAll('img');
+    expect(images).toHaveLength(1);
+    expect(images[0]).toHaveAttribute('src', '/enfeites/livros-e-lapis.webp');
+    expect(images[0]).toHaveAttribute('alt', '');
     expect(hero).not.toHaveTextContent('⭐');
   });
 
@@ -157,7 +162,8 @@ describe('HomePage · banner com foto, degradê e enfeites', () => {
     const hero = h1.closest('section');
     expect(hero).toHaveTextContent('🍎');
     expect(hero).toHaveTextContent('🎒');
-    expect(hero.querySelector('svg')).toBeNull();
+    // Sem estampa e sem a ilustração: só os emojis (e a onda da base).
+    expect(hero.querySelector('[data-testid="hero-pattern"]')).toBeNull();
     expect(hero.querySelector('img')).toBeNull();
   });
 

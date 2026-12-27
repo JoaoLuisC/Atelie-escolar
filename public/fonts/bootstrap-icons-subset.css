@@ -1,5 +1,5 @@
 /* GERADO por scripts/build-icon-subset.js — não edite à mão.
- * 124 ícones, extraídos de src/ e index.html (literais + dinâmicos).
+ * 128 ícones, extraídos de src/ e index.html (literais + dinâmicos).
  * Regenerar: npm run icons:subset
  */
 @font-face {
@@ -57,6 +57,7 @@
 .bi-calculator::before { content: "\f1e0"; }
 .bi-calendar-event::before { content: "\f1e8"; }
 .bi-cart::before { content: "\f242"; }
+.bi-cart-fill::before { content: "\f23d"; }
 .bi-cart-plus::before { content: "\f23f"; }
 .bi-cart3::before { content: "\f244"; }
 .bi-cash-coin::before { content: "\f632"; }
@@ -77,6 +78,7 @@
 .bi-dash::before { content: "\f2ea"; }
 .bi-download::before { content: "\f30a"; }
 .bi-envelope::before { content: "\f32f"; }
+.bi-envelope-fill::before { content: "\f32c"; }
 .bi-envelope-heart::before { content: "\f737"; }
 .bi-envelope-heart-fill::before { content: "\f736"; }
 .bi-exclamation-circle::before { content: "\f333"; }
@@ -90,6 +92,7 @@
 .bi-funnel::before { content: "\f3e1"; }
 .bi-funnel-fill::before { content: "\f3e0"; }
 .bi-gear::before { content: "\f3e5"; }
+.bi-gear-fill::before { content: "\f3e2"; }
 .bi-geo-alt::before { content: "\f3e8"; }
 .bi-gift-fill::before { content: "\f3eb"; }
 .bi-graph-up::before { content: "\f3f2"; }
@@ -99,6 +102,7 @@
 .bi-hand-thumbs-up::before { content: "\f407"; }
 .bi-heart-fill::before { content: "\f415"; }
 .bi-hourglass-split::before { content: "\f41f"; }
+.bi-house-fill::before { content: "\f424"; }
 .bi-image::before { content: "\f42a"; }
 .bi-inbox::before { content: "\f42d"; }
 .bi-info-circle::before { content: "\f431"; }

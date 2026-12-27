@@ -31,6 +31,10 @@ module.exports = {
         display: ['Raleway', 'system-ui', 'sans-serif'],
         heading: ['Poppins', 'system-ui', 'sans-serif'],
         sans: ['Roboto', 'system-ui', 'sans-serif'],
+        // Barra do topo e banner da home: letra arredondada; `script` é a
+        // cursiva do destaque do título do banner.
+        rounded: ['Nunito', 'system-ui', 'sans-serif'],
+        script: ['Pacifico', 'cursive'],
       },
       boxShadow: {
         brand:

@@ -13,20 +13,24 @@ import { DEFAULT_HOME_CONTENT, mergeHomeContent, stripHighlights } from '../cons
 import { fetchStoreSettings } from '../services/store-settings';
 import { EditableText } from './EditableText';
 
-// Links da barra no computador. `size` vem de NAV_SIZES: barra alta, link
-// maior. Ao passar o mouse o fundo fica lilás (era cinza).
-const NAV_LINK_IDLE = 'text-slate-700 hover:bg-brand-100 hover:text-brand-800';
-const NAV_LINK_ACTIVE = 'bg-brand-100 text-brand-800';
+// Links da barra no computador: botões roxos arredondados, com ícone (o ícone
+// só aparece do `xl` para cima, onde há largura). `size` vem de NAV_SIZES. A
+// página atual fica num roxo mais escuro; a "sombra" de baixo dá o relevo.
+const NAV_PILL =
+  'inline-flex items-center gap-2 whitespace-nowrap rounded-2xl font-rounded font-bold text-white transition';
+const NAV_LINK_IDLE = 'bg-brand-700 shadow-[0_3px_0_#5e2da0] hover:bg-brand-800';
+const NAV_LINK_ACTIVE = 'bg-brand-900 shadow-[0_3px_0_#2e1065]';
+// "Entrar" (ou o nome de quem entrou): texto roxo, sem fundo, como no modelo.
+const NAV_ACCOUNT_IDLE = 'text-brand-800 hover:bg-brand-100';
+const NAV_ACCOUNT_ACTIVE = 'bg-brand-100 text-brand-900';
+const NAV_ICON = 'hidden xl:inline';
 
 function navLinkClass(size) {
-  return ({ isActive }) =>
-    `inline-flex items-center gap-1.5 rounded-lg font-medium transition ${size} ${
-      isActive ? NAV_LINK_ACTIVE : NAV_LINK_IDLE
-    }`;
+  return ({ isActive }) => `${NAV_PILL} ${size} ${isActive ? NAV_LINK_ACTIVE : NAV_LINK_IDLE}`;
 }
 
 function staticLinkClass(size) {
-  return `inline-flex items-center gap-1.5 rounded-lg font-medium transition ${size} ${NAV_LINK_IDLE}`;
+  return `${NAV_PILL} ${size} ${NAV_LINK_IDLE}`;
 }
 
 // Menu mobile (regra B9): toque >= 44px (min-h-[44px]) e hierarquia visual
@@ -69,39 +73,49 @@ const DESKTOP_MEDIA_QUERY = '(min-width: 1024px)';
 // a barra — numa barra alta, links de 14 px ficavam perdidos.
 const NAV_SIZES = {
   small: {
-    pad: 'py-1.5',
-    logo: 'h-8',
-    logoFull: '-my-1.5 h-14',
-    text: 'text-base sm:text-lg',
-    link: 'px-3 py-2 text-sm',
+    vars: '[--nav-h:64px] lg:[--nav-h:84px]',
+    top: 'pt-2 lg:pt-3',
+    bar: 'h-14 lg:h-[72px]',
+    logo: 'h-9 lg:h-12',
+    logoFull: 'h-11 lg:h-14',
+    text: 'text-base lg:text-lg',
+    link: 'min-h-[40px] px-2.5 text-sm xl:px-3.5',
     button: 'h-11 w-11',
     iconSize: 'text-xl',
+    divider: 'h-10',
   },
   medium: {
-    pad: 'py-2 sm:py-4',
-    logo: 'h-9 sm:h-11',
-    logoFull: '-my-2 h-[60px] sm:-my-4 sm:h-20',
-    text: 'text-lg sm:text-2xl',
-    link: 'px-3.5 py-2.5 text-base',
-    button: 'h-11 w-11 sm:h-12 sm:w-12',
-    iconSize: 'text-xl sm:text-2xl',
+    vars: '[--nav-h:72px] lg:[--nav-h:108px]',
+    top: 'pt-2 lg:pt-4',
+    bar: 'h-16 lg:h-[92px]',
+    logo: 'h-10 lg:h-14',
+    logoFull: 'h-12 lg:h-[72px]',
+    text: 'text-lg lg:text-xl',
+    link: 'min-h-[44px] px-3 text-sm xl:px-4 xl:text-base',
+    button: 'h-11 w-11 lg:h-12 lg:w-12',
+    iconSize: 'text-xl lg:text-2xl',
+    divider: 'h-12',
   },
   large: {
-    pad: 'py-3 sm:py-8',
-    logo: 'h-10 sm:h-14',
-    logoFull: '-my-3 h-[68px] sm:-my-8 sm:h-[120px]',
-    text: 'text-lg sm:text-3xl',
-    link: 'px-3 py-2.5 text-base xl:px-4 xl:py-3 xl:text-lg',
-    button: 'h-11 w-11 sm:h-14 sm:w-14',
-    iconSize: 'text-xl sm:text-[1.75rem]',
+    vars: '[--nav-h:76px] lg:[--nav-h:132px]',
+    top: 'pt-2 lg:pt-5',
+    bar: 'h-[68px] lg:h-28',
+    logo: 'h-10 lg:h-16',
+    logoFull: 'h-[52px] lg:h-[88px]',
+    text: 'text-lg lg:text-xl xl:text-[1.6875rem]',
+    link: 'min-h-[44px] px-3 text-sm xl:min-h-[52px] xl:px-[18px] xl:text-[17px]',
+    button: 'h-11 w-11 lg:h-[52px] lg:w-[52px]',
+    iconSize: 'text-xl lg:text-[1.75rem]',
+    divider: 'h-16',
   },
 };
 
 // Logo redondo da loja, à esquerda do nome na barra do topo. Uma imagem
 // enviada no painel ("Página da loja") entra no lugar dele.
-// O redondo ocupa a ALTURA INTEIRA da barra, encostando em cima e embaixo
-// (`logoFull`: a altura do conteúdo mais o respiro, que a margem negativa
-// devolve). A imagem enviada segue com a altura contida de `logo`.
+// A barra é um cartão branco arredondado que flutua sobre a página; o redondo
+// fica inteiro dentro dele (`logoFull`). A imagem enviada usa `logo`.
+// `vars` publica a altura total da barra em `--nav-h`: o banner da home sobe
+// esse tanto para o fundo dele aparecer por trás do cartão.
 const DEFAULT_NAV_LOGO = '/logo-redonda.png';
 
 /**
@@ -186,6 +200,11 @@ export function Shell({ children, storeContent: previewContent = null }) {
   const brandName =
     stripHighlights(navigation.title).trim() || DEFAULT_HOME_CONTENT.navigation.title;
   const showBrandName = !navigation.logoUrl || navigation.showTitle !== false;
+  // "Profª Marcia Cardoso" sai em duas linhas (título em cima, nome embaixo);
+  // um nome de uma ou duas palavras fica numa linha só.
+  const brandWords = brandName.split(/\s+/);
+  const brandFirstLine = brandWords.length >= 3 ? brandWords[0] : '';
+  const brandSecondLine = brandFirstLine ? brandWords.slice(1).join(' ') : brandName;
   const brandReady = Boolean(previewContent) || settingsReady;
   const contactEmail = footer.contactEmail || CONTACT_EMAIL;
   const socialLinks = [
@@ -261,7 +280,7 @@ export function Shell({ children, storeContent: previewContent = null }) {
   }
 
   return (
-    <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900">
+    <div className={`flex min-h-screen flex-col bg-slate-50 text-slate-900 ${navSize.vars}`}>
       {/* LOJA-30: atalho de teclado para pular o cabeçalho. Invisível até
           receber foco (primeiro Tab da página). */}
       <a
@@ -272,172 +291,64 @@ export function Shell({ children, storeContent: previewContent = null }) {
       </a>
       <nav
         ref={navRef}
-        className="sticky top-0 z-30 border-b border-slate-200 bg-white/85 backdrop-blur"
+        className={`pointer-events-none sticky top-0 z-30 px-3 lg:px-6 ${navSize.top}`}
       >
-        <div
-          className={`mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 lg:px-6 ${navSize.pad}`}
-        >
-          <Link
-            to={ROUTES.home}
-            aria-label={showBrandName ? undefined : brandName}
-            className="flex min-h-[44px] min-w-0 items-center gap-2.5"
+        <div className="pointer-events-auto mx-auto max-w-7xl overflow-hidden rounded-3xl bg-white shadow-[0_16px_36px_-16px_rgba(70,33,122,0.5)] lg:rounded-[2rem]">
+          <div
+            className={`flex items-center justify-between gap-2 pl-2.5 pr-2 lg:gap-3 lg:pl-3.5 lg:pr-6 ${navSize.bar}`}
           >
-            <img
-              src={navigation.logoUrl || DEFAULT_NAV_LOGO}
-              alt=""
-              className={`${navigation.logoUrl ? navSize.logo : navSize.logoFull} w-auto max-w-[45vw] shrink-0 object-contain sm:max-w-[16rem]`}
-            />
-            {showBrandName ? (
-              <EditableText
-                path="navigation.title"
-                value={navigation.title}
-                className={`min-w-0 bg-gradient-to-r from-brand-700 to-accent-pink bg-clip-text font-display ${navSize.text} font-extrabold leading-tight tracking-tight text-transparent ${brandReady ? '' : 'invisible'}`}
-              >
-                {brandName}
-              </EditableText>
-            ) : null}
-          </Link>
-
-          <ul className="hidden items-center gap-1 lg:flex">
-            <li>
-              <NavLink to={ROUTES.home} end className={desktopLinkClass}>
-                Início
-              </NavLink>
-            </li>
-            <li>
-              <Link to={comoFuncionaTo} className={desktopStaticLinkClass}>
-                Como Funciona
-              </Link>
-            </li>
-            <li>
-              <Link to={contatoTo} className={desktopStaticLinkClass}>
-                Contato
-              </Link>
-            </li>
-            <li>
-              <NavLink to={ROUTES.produtos} className={desktopLinkClass}>
-                Produtos
-              </NavLink>
-            </li>
-            {customerSession?.email && !isAdminRole ? (
-              <li>
-                <NavLink to={ROUTES.downloads} className={desktopLinkClass}>
-                  <i className="bi bi-bag-heart" /> Meus produtos
-                </NavLink>
-              </li>
-            ) : null}
-            {isAdminRole ? (
-              <li>
-                <NavLink
-                  to={ROUTES.admin}
-                  className={({ isActive }) =>
-                    `inline-flex items-center gap-1.5 rounded-lg font-semibold transition ${navSize.link} ${
-                      isActive
-                        ? 'bg-amber-100 text-amber-800'
-                        : 'bg-amber-50 text-amber-700 hover:bg-amber-100'
-                    }`
-                  }
-                >
-                  <i className="bi bi-shield-lock" /> Painel admin
-                </NavLink>
-              </li>
-            ) : null}
-          </ul>
-
-          <div className="flex items-center gap-1">
-            {/* CROSS-15: o carrinho ficava escondido para o perfil admin, mas o
-                "Adicionar" dos cards continuava gravando itens — sem caminho
-                para vê-los ou removê-los. O botão agora existe para todos. */}
-            <button
-              type="button"
-              onClick={openCart}
-              aria-label={
-                cartCount > 0
-                  ? `Abrir carrinho com ${cartCount} ${cartCount === 1 ? 'item' : 'itens'}`
-                  : 'Abrir carrinho'
-              }
-              aria-haspopup="dialog"
-              aria-expanded={cartDrawerOpen}
-              className={`relative inline-flex items-center justify-center rounded-lg text-slate-700 transition hover:bg-brand-100 hover:text-brand-800 ${navSize.button}`}
+            <Link
+              to={ROUTES.home}
+              aria-label={showBrandName ? undefined : brandName}
+              className="flex min-h-[44px] min-w-0 items-center gap-2.5 lg:gap-3.5"
             >
-              <i className={`bi bi-cart3 ${navSize.iconSize}`} aria-hidden="true" />
-              {cartCount > 0 ? (
-                <span className="absolute -right-0.5 -top-0.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-brand-600 px-1 text-[10px] font-bold text-white">
-                  {cartCount}
-                </span>
-              ) : null}
-            </button>
-
-            <NavLink
-              to={ROUTES.login}
-              className={({ isActive }) =>
-                `hidden lg:inline-flex items-center gap-1.5 rounded-lg font-medium transition ${navSize.link} ${
-                  isActive ? NAV_LINK_ACTIVE : NAV_LINK_IDLE
-                }`
-              }
-            >
-              <i className="bi bi-person-circle" />{' '}
-              {customerSession?.email
-                ? customerSession.name?.trim().split(/\s+/)[0] || customerSession.email
-                : 'Entrar'}
-            </NavLink>
-
-            {customerSession?.email ? (
-              <button
-                type="button"
-                onClick={handleCustomerLogout}
-                className={`hidden lg:inline-flex items-center gap-1.5 rounded-lg bg-rose-50 font-semibold text-rose-700 transition hover:bg-rose-100 ${navSize.link}`}
-              >
-                Sair
-              </button>
-            ) : null}
-
-            <button
-              type="button"
-              aria-label={mobileMenuOpen ? 'Fechar menu' : 'Abrir menu'}
-              aria-expanded={mobileMenuOpen}
-              aria-controls="menu-mobile"
-              onClick={() => setMobileMenuOpen((value) => !value)}
-              className={`inline-flex items-center justify-center rounded-lg text-slate-700 hover:bg-brand-100 hover:text-brand-800 lg:hidden ${navSize.button}`}
-            >
-              <i
-                className={`bi ${navSize.iconSize} ${mobileMenuOpen ? 'bi-x-lg' : 'bi-list'}`}
-                aria-hidden="true"
+              <img
+                src={navigation.logoUrl || DEFAULT_NAV_LOGO}
+                alt=""
+                className={`${navigation.logoUrl ? navSize.logo : navSize.logoFull} w-auto max-w-[45vw] shrink-0 object-contain sm:max-w-[16rem]`}
               />
-            </button>
-          </div>
-        </div>
-
-        {mobileMenuOpen ? (
-          <div id="menu-mobile" className="border-t border-slate-200 bg-white lg:hidden">
-            <ul className="mx-auto flex max-w-6xl flex-col gap-1 px-4 py-3">
-              <li>
-                <NavLink
-                  to={ROUTES.home}
-                  end
-                  onClick={() => setMobileMenuOpen(false)}
-                  className={mobileNavLinkClass}
+              {showBrandName ? (
+                <EditableText
+                  path="navigation.title"
+                  value={navigation.title}
+                  className={`min-w-0 font-rounded ${navSize.text} font-extrabold leading-[1.12] text-brand-800 ${brandReady ? '' : 'invisible'}`}
                 >
-                  Início
+                  {brandFirstLine ? <>{brandFirstLine} </> : null}
+                  <span className={brandFirstLine ? 'block' : undefined}>{brandSecondLine}</span>
+                </EditableText>
+              ) : null}
+            </Link>
+
+            <span
+              aria-hidden="true"
+              className={`hidden w-[3px] shrink-0 rounded-full bg-brand-800 xl:block ${navSize.divider}`}
+            />
+
+            <ul className="hidden items-center gap-1.5 lg:flex xl:gap-2">
+              <li>
+                <NavLink to={ROUTES.home} end className={desktopLinkClass}>
+                  <i className={`bi bi-house-fill ${NAV_ICON}`} aria-hidden="true" /> Início
                 </NavLink>
               </li>
               <li>
-                <NavLink
-                  to={ROUTES.produtos}
-                  onClick={() => setMobileMenuOpen(false)}
-                  className={mobileNavLinkClass}
-                >
-                  Produtos
+                <Link to={comoFuncionaTo} className={desktopStaticLinkClass}>
+                  <i className={`bi bi-gear-fill ${NAV_ICON}`} aria-hidden="true" /> Como Funciona
+                </Link>
+              </li>
+              <li>
+                <Link to={contatoTo} className={desktopStaticLinkClass}>
+                  <i className={`bi bi-envelope-fill ${NAV_ICON}`} aria-hidden="true" /> Contato
+                </Link>
+              </li>
+              <li>
+                <NavLink to={ROUTES.produtos} className={desktopLinkClass}>
+                  <i className={`bi bi-cart-fill ${NAV_ICON}`} aria-hidden="true" /> Produtos
                 </NavLink>
               </li>
               {customerSession?.email && !isAdminRole ? (
                 <li>
-                  <NavLink
-                    to={ROUTES.downloads}
-                    onClick={() => setMobileMenuOpen(false)}
-                    className={mobileNavLinkClass}
-                  >
-                    <i className="bi bi-bag-heart" aria-hidden="true" /> Meus produtos
+                  <NavLink to={ROUTES.downloads} className={desktopLinkClass}>
+                    <i className={`bi bi-bag-heart ${NAV_ICON}`} aria-hidden="true" /> Meus produtos
                   </NavLink>
                 </li>
               ) : null}
@@ -445,68 +356,189 @@ export function Shell({ children, storeContent: previewContent = null }) {
                 <li>
                   <NavLink
                     to={ROUTES.admin}
-                    onClick={() => setMobileMenuOpen(false)}
                     className={({ isActive }) =>
-                      `flex min-h-[44px] w-full items-center gap-2 rounded-lg px-3 text-[15px] font-semibold transition ${
+                      `inline-flex items-center gap-1.5 whitespace-nowrap rounded-2xl font-rounded font-bold transition ${navSize.link} ${
                         isActive
-                          ? 'bg-amber-100 text-amber-800'
-                          : 'bg-amber-50 text-amber-700 hover:bg-amber-100'
+                          ? 'bg-amber-200 text-amber-900'
+                          : 'bg-amber-100 text-amber-800 hover:bg-amber-200'
                       }`
                     }
                   >
-                    <i className="bi bi-shield-lock" aria-hidden="true" /> Painel admin
+                    <i className="bi bi-shield-lock" /> Painel admin
                   </NavLink>
                 </li>
               ) : null}
-
-              <li className="px-3 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                Navegar
-              </li>
-              <li>
-                <Link
-                  to={comoFuncionaTo}
-                  onClick={() => setMobileMenuOpen(false)}
-                  className={mobileSecondaryLinkClass()}
-                >
-                  Como Funciona
-                </Link>
-              </li>
-              <li>
-                <Link
-                  to={contatoTo}
-                  onClick={() => setMobileMenuOpen(false)}
-                  className={mobileSecondaryLinkClass()}
-                >
-                  Contato
-                </Link>
-              </li>
-
-              <li className="mt-2 border-t border-slate-100 pt-2">
-                <NavLink
-                  to={ROUTES.login}
-                  onClick={() => setMobileMenuOpen(false)}
-                  className={mobileNavLinkClass}
-                >
-                  <i className="bi bi-person-circle" aria-hidden="true" />{' '}
-                  {customerSession?.email
-                    ? customerSession.name?.trim().split(/\s+/)[0] || customerSession.email
-                    : 'Entrar'}
-                </NavLink>
-              </li>
-              {customerSession?.email ? (
-                <li>
-                  <button
-                    type="button"
-                    onClick={handleCustomerLogout}
-                    className="flex min-h-[44px] w-full items-center rounded-lg bg-rose-50 px-3 text-left text-sm font-semibold text-rose-700 transition hover:bg-rose-100"
-                  >
-                    Sair
-                  </button>
-                </li>
-              ) : null}
             </ul>
+
+            <span
+              aria-hidden="true"
+              className={`hidden w-[3px] shrink-0 rounded-full bg-brand-800 xl:block ${navSize.divider}`}
+            />
+
+            <div className="flex items-center gap-1">
+              {/* CROSS-15: o carrinho ficava escondido para o perfil admin, mas o
+                "Adicionar" dos cards continuava gravando itens — sem caminho
+                para vê-los ou removê-los. O botão agora existe para todos. */}
+              <button
+                type="button"
+                onClick={openCart}
+                aria-label={
+                  cartCount > 0
+                    ? `Abrir carrinho com ${cartCount} ${cartCount === 1 ? 'item' : 'itens'}`
+                    : 'Abrir carrinho'
+                }
+                aria-haspopup="dialog"
+                aria-expanded={cartDrawerOpen}
+                className={`relative inline-flex items-center justify-center rounded-2xl text-brand-800 transition hover:bg-brand-100 ${navSize.button}`}
+              >
+                <i className={`bi bi-cart3 ${navSize.iconSize}`} aria-hidden="true" />
+                {cartCount > 0 ? (
+                  <span className="absolute -right-0.5 -top-0.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-brand-600 px-1 text-[10px] font-bold text-white">
+                    {cartCount}
+                  </span>
+                ) : null}
+              </button>
+
+              <NavLink
+                to={ROUTES.login}
+                className={({ isActive }) =>
+                  `hidden lg:inline-flex items-center gap-2 whitespace-nowrap rounded-2xl font-rounded font-extrabold transition ${navSize.link} ${
+                    isActive ? NAV_ACCOUNT_ACTIVE : NAV_ACCOUNT_IDLE
+                  }`
+                }
+              >
+                <i className="bi bi-person-fill text-[1.4em]" aria-hidden="true" />{' '}
+                {customerSession?.email
+                  ? customerSession.name?.trim().split(/\s+/)[0] || customerSession.email
+                  : 'Entrar'}
+              </NavLink>
+
+              {customerSession?.email ? (
+                <button
+                  type="button"
+                  onClick={handleCustomerLogout}
+                  className={`hidden lg:inline-flex items-center gap-1.5 whitespace-nowrap rounded-2xl bg-rose-50 font-rounded font-bold text-rose-700 transition hover:bg-rose-100 ${navSize.link}`}
+                >
+                  Sair
+                </button>
+              ) : null}
+
+              <button
+                type="button"
+                aria-label={mobileMenuOpen ? 'Fechar menu' : 'Abrir menu'}
+                aria-expanded={mobileMenuOpen}
+                aria-controls="menu-mobile"
+                onClick={() => setMobileMenuOpen((value) => !value)}
+                className={`inline-flex items-center justify-center rounded-2xl text-brand-800 hover:bg-brand-100 lg:hidden ${navSize.button}`}
+              >
+                <i
+                  className={`bi ${navSize.iconSize} ${mobileMenuOpen ? 'bi-x-lg' : 'bi-list'}`}
+                  aria-hidden="true"
+                />
+              </button>
+            </div>
           </div>
-        ) : null}
+
+          {mobileMenuOpen ? (
+            <div id="menu-mobile" className="border-t border-slate-200 bg-white lg:hidden">
+              <ul className="flex flex-col gap-1 px-4 py-3">
+                <li>
+                  <NavLink
+                    to={ROUTES.home}
+                    end
+                    onClick={() => setMobileMenuOpen(false)}
+                    className={mobileNavLinkClass}
+                  >
+                    Início
+                  </NavLink>
+                </li>
+                <li>
+                  <NavLink
+                    to={ROUTES.produtos}
+                    onClick={() => setMobileMenuOpen(false)}
+                    className={mobileNavLinkClass}
+                  >
+                    Produtos
+                  </NavLink>
+                </li>
+                {customerSession?.email && !isAdminRole ? (
+                  <li>
+                    <NavLink
+                      to={ROUTES.downloads}
+                      onClick={() => setMobileMenuOpen(false)}
+                      className={mobileNavLinkClass}
+                    >
+                      <i className="bi bi-bag-heart" aria-hidden="true" /> Meus produtos
+                    </NavLink>
+                  </li>
+                ) : null}
+                {isAdminRole ? (
+                  <li>
+                    <NavLink
+                      to={ROUTES.admin}
+                      onClick={() => setMobileMenuOpen(false)}
+                      className={({ isActive }) =>
+                        `flex min-h-[44px] w-full items-center gap-2 rounded-lg px-3 text-[15px] font-semibold transition ${
+                          isActive
+                            ? 'bg-amber-100 text-amber-800'
+                            : 'bg-amber-50 text-amber-700 hover:bg-amber-100'
+                        }`
+                      }
+                    >
+                      <i className="bi bi-shield-lock" aria-hidden="true" /> Painel admin
+                    </NavLink>
+                  </li>
+                ) : null}
+
+                <li className="px-3 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  Navegar
+                </li>
+                <li>
+                  <Link
+                    to={comoFuncionaTo}
+                    onClick={() => setMobileMenuOpen(false)}
+                    className={mobileSecondaryLinkClass()}
+                  >
+                    Como Funciona
+                  </Link>
+                </li>
+                <li>
+                  <Link
+                    to={contatoTo}
+                    onClick={() => setMobileMenuOpen(false)}
+                    className={mobileSecondaryLinkClass()}
+                  >
+                    Contato
+                  </Link>
+                </li>
+
+                <li className="mt-2 border-t border-slate-100 pt-2">
+                  <NavLink
+                    to={ROUTES.login}
+                    onClick={() => setMobileMenuOpen(false)}
+                    className={mobileNavLinkClass}
+                  >
+                    <i className="bi bi-person-circle" aria-hidden="true" />{' '}
+                    {customerSession?.email
+                      ? customerSession.name?.trim().split(/\s+/)[0] || customerSession.email
+                      : 'Entrar'}
+                  </NavLink>
+                </li>
+                {customerSession?.email ? (
+                  <li>
+                    <button
+                      type="button"
+                      onClick={handleCustomerLogout}
+                      className="flex min-h-[44px] w-full items-center rounded-lg bg-rose-50 px-3 text-left text-sm font-semibold text-rose-700 transition hover:bg-rose-100"
+                    >
+                      Sair
+                    </button>
+                  </li>
+                ) : null}
+              </ul>
+            </div>
+          ) : null}
+        </div>
       </nav>
 
       <main id="conteudo" tabIndex={-1} className="flex-1 focus:outline-none">
