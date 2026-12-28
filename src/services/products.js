@@ -62,6 +62,38 @@ export async function fetchProductByIdentifier(identifier) {
   const value = String(identifier || '').trim();
   if (!value) return null;
 
+  // Busca adiantada pelo card (prefetchProduct) e ainda fresca: reaproveita.
+  const warm = warmProducts.get(value);
+  if (warm && Date.now() - warm.at < WARM_PRODUCT_TTL_MS) {
+    try {
+      return await warm.promise;
+    } catch {
+      warmProducts.delete(value);
+    }
+  }
+
+  return requestProduct(value);
+}
+
+// Produto buscado quando a pessoa encosta no card, para a página dele abrir já
+// com os dados. Vale por pouco tempo (preço e estoque mudam) e só nesta aba.
+const WARM_PRODUCT_TTL_MS = 60 * 1000;
+const WARM_PRODUCT_LIMIT = 30;
+const warmProducts = new Map();
+
+/** Adianta a busca de um produto. Nunca joga: é só um atalho. */
+export function prefetchProduct(identifier) {
+  const value = String(identifier || '').trim();
+  if (!value) return;
+  const warm = warmProducts.get(value);
+  if (warm && Date.now() - warm.at < WARM_PRODUCT_TTL_MS) return;
+  if (warmProducts.size >= WARM_PRODUCT_LIMIT) warmProducts.clear();
+  const promise = requestProduct(value);
+  promise.catch(() => warmProducts.delete(value));
+  warmProducts.set(value, { at: Date.now(), promise });
+}
+
+async function requestProduct(value) {
   const param = UUID_RE.test(value) ? 'id' : 'slug';
   const { response, data } = await catalogRequest(
     `/product-details?${param}=${encodeURIComponent(value)}`,

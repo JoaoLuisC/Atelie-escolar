@@ -22,15 +22,29 @@
     },
     {
       "src": "/(.*)",
-      "has": [{ "type": "host", "value": "ateliedaescola.com.br" }],
+      "has": [
+        {
+          "type": "host",
+          "value": "ateliedaescola.com.br"
+        }
+      ],
       "status": 308,
-      "headers": { "Location": "https://professoramarcia.ateliedaescola.com.br/$1" }
+      "headers": {
+        "Location": "https://professoramarcia.ateliedaescola.com.br/$1"
+      }
     },
     {
       "src": "/(.*)",
-      "has": [{ "type": "host", "value": "www.ateliedaescola.com.br" }],
+      "has": [
+        {
+          "type": "host",
+          "value": "www.ateliedaescola.com.br"
+        }
+      ],
       "status": 308,
-      "headers": { "Location": "https://professoramarcia.ateliedaescola.com.br/$1" }
+      "headers": {
+        "Location": "https://professoramarcia.ateliedaescola.com.br/$1"
+      }
     },
     {
       "src": "/admin(/.*)?",
@@ -58,5 +72,18 @@
       "src": "/(.*)",
       "dest": "/index.html"
     }
-  ]
+  ],
+  "images": {
+    "sizes": [96, 256, 384, 640, 828, 1200],
+    "qualities": [75],
+    "formats": ["image/webp"],
+    "minimumCacheTTL": 2678400,
+    "remotePatterns": [
+      {
+        "protocol": "https",
+        "hostname": "npgtngcdskwcsmgymkql.supabase.co",
+        "pathname": "/storage/v1/object/public/**"
+      }
+    ]
+  }
 }
