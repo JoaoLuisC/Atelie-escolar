@@ -101,8 +101,8 @@ const SPREAD_POSITIONS = [
 ];
 // Respiro de baixo do banner no computador (o `lg:py-*` de `bannerPadding`)
 // e a altura do botão: com os dois se centraliza o enfeite na linha do botão.
-const BANNER_BOTTOM_PX = { small: 144, medium: 160, large: 192 };
-const CTA_HEIGHT_PX = 64;
+const BANNER_BOTTOM_PX = { small: 80, medium: 96, large: 112 };
+const CTA_HEIGHT_PX = 48;
 
 // No celular e no tablet não sobra faixa livre: os primeiros enfeites formam
 // uma fileira ao lado do botão — 2 nos celulares mais estreitos, 3 no celular,
@@ -113,9 +113,9 @@ const GROUPED_SIZE = { small: 40, medium: 50, large: 60 };
 // No celular a fileira fica na altura do botão: o respiro de baixo do banner
 // (o mesmo de `bannerPadding`) mais a folga para centralizar no botão.
 const GROUPED_BOTTOM = {
-  small: 'bottom-[106px] sm:bottom-[102px]',
-  medium: 'bottom-[122px] sm:bottom-[118px]',
-  large: 'bottom-[138px] sm:bottom-[134px]',
+  small: 'bottom-[60px] sm:bottom-[56px]',
+  medium: 'bottom-[68px] sm:bottom-[64px]',
+  large: 'bottom-[84px] sm:bottom-[80px]',
 };
 
 /** O desenho de um enfeite: imagem enviada, emoji ou SVG. */
@@ -172,6 +172,65 @@ function useHeroTextHoles(sectionRef, textRef, signature) {
     };
   }, [sectionRef, textRef, signature]);
   return holes;
+}
+
+/**
+ * Pontas da trilha pontilhada do banner, em px dentro da seção: sai da borda
+ * direita do botão e chega na ilustração. `null` enquanto um dos dois não está
+ * na tela (celular, banner sem botão) ou quando não sobra espaço entre eles.
+ */
+function useHeroTrail(sectionRef, textRef, illustrationRef, signature) {
+  const [trail, setTrail] = useState(null);
+  useEffect(() => {
+    const section = sectionRef.current;
+    const text = textRef.current;
+    if (!section || !text || typeof ResizeObserver === 'undefined') return undefined;
+    let alive = true;
+    const measure = () => {
+      if (!alive) return;
+      const cta = text.querySelector('a');
+      const art = illustrationRef.current;
+      const base = section.getBoundingClientRect();
+      const from = cta?.getBoundingClientRect();
+      const to = art?.getBoundingClientRect();
+      let next = null;
+      if (from?.width && to?.width && to.left - from.right > 90) {
+        next = {
+          x1: Math.round(from.right - base.left + 8),
+          y1: Math.round(from.top - base.top + from.height / 2),
+          x2: Math.round(to.left - base.left + to.width * 0.1),
+          y2: Math.round(to.top - base.top + to.height * 0.5),
+        };
+      }
+      setTrail((previous) => (JSON.stringify(previous) === JSON.stringify(next) ? previous : next));
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(section);
+    observer.observe(text);
+    // A ilustração só ganha tamanho quando a tela é larga: medir de novo aí.
+    if (illustrationRef.current) observer.observe(illustrationRef.current);
+    document.fonts?.ready?.then(measure);
+    return () => {
+      alive = false;
+      observer.disconnect();
+    };
+  }, [sectionRef, textRef, illustrationRef, signature]);
+  return trail;
+}
+
+/** Curva da trilha: sai reta do botão, dá uma voltinha e sobe até a ilustração. */
+function trailPath({ x1, y1, x2, y2 }) {
+  const dx = x2 - x1;
+  const r = Math.round(Math.min(18, dx / 9));
+  const cx = Math.round(x1 + dx * 0.42);
+  const cy = y1 + 4;
+  return [
+    `M${x1} ${y1}`,
+    `C${Math.round(x1 + dx * 0.16)} ${y1} ${Math.round(cx - r * 1.6)} ${cy + r} ${cx} ${cy + r}`,
+    `A${r} ${r} 0 1 0 ${cx} ${cy - r}`,
+    `A${r} ${r} 0 1 0 ${cx} ${cy + r}`,
+    `C${Math.round(cx + r * 2.6)} ${cy + r} ${Math.round(x2 - dx * 0.24)} ${Math.round(y2 + (y1 - y2) * 0.15)} ${x2} ${y2}`,
+  ].join('');
 }
 
 function Decoration({ item, className, style }) {
@@ -402,9 +461,9 @@ function HeroBlock({ hero, prefersReducedMotion, underNav = false }) {
   const textOverBanner = hasBanner && banner.textOverlay !== false;
   // O respiro de baixo é maior que o de cima: ali fica a onda branca.
   const bannerPadding = {
-    small: 'pt-8 pb-24 lg:pt-12 lg:pb-36',
-    medium: 'pt-12 pb-28 lg:pt-16 lg:pb-40',
-    large: 'pt-16 pb-32 lg:pt-24 lg:pb-48',
+    small: 'pt-5 pb-14 lg:pt-7 lg:pb-20',
+    medium: 'pt-7 pb-16 lg:pt-10 lg:pb-24',
+    large: 'pt-10 pb-20 lg:pt-14 lg:pb-28',
   };
   const imageAnimation = { fade: 'hero-image-fade', slide: 'hero-image-slide' };
   const selectedIcons = String(hero?.icons || '')
@@ -430,6 +489,15 @@ function HeroBlock({ hero, prefersReducedMotion, underNav = false }) {
     textRef,
     hero ? [hero.title, hero.subtitle, hero.ctaLabel, hero.textAlign, editing].join('|') : '',
   );
+  const illustrationRef = useRef(null);
+  const trail = useHeroTrail(
+    sectionRef,
+    textRef,
+    illustrationRef,
+    hero
+      ? [hero.title, hero.subtitle, hero.ctaLabel, hero.textAlign, hero.bannerSize].join('|')
+      : '',
+  );
   const grouped = !hasImage && (hero?.textAlign || 'left') === 'left';
   // Livros e lápis à direita do texto: a ilustração padrão do banner. Some se a
   // loja enviou uma imagem própria, se o texto não está à esquerda (não sobra
@@ -453,11 +521,11 @@ function HeroBlock({ hero, prefersReducedMotion, underNav = false }) {
   const textBlock = hero ? (
     <div
       ref={textRef}
-      className={`max-w-4xl ${showIllustration ? 'lg:max-w-[min(56rem,calc(100%-23rem))]' : ''} ${HERO_BLOCK_ALIGN[hero.textAlign] || ''}`}
+      className={`max-w-4xl ${showIllustration ? 'lg:max-w-[min(56rem,calc(100%-19rem))]' : ''} ${HERO_BLOCK_ALIGN[hero.textAlign] || ''}`}
       style={{ textAlign: hero.textAlign || 'left' }}
     >
       <h1
-        className={`font-rounded text-[1.75rem] font-black leading-[1.18] sm:text-4xl sm:leading-[1.16] lg:text-[2.75rem] xl:text-[3.25rem] ${
+        className={`font-rounded text-2xl font-black leading-[1.2] sm:text-[1.75rem] lg:text-[2rem] xl:text-[2.25rem] ${
           textOverBanner ? 'text-white drop-shadow' : 'text-brand-900'
         }`}
       >
@@ -470,7 +538,7 @@ function HeroBlock({ hero, prefersReducedMotion, underNav = false }) {
           path="hero.subtitle"
           value={hero.subtitle}
           as="p"
-          className={`mt-4 max-w-xl whitespace-pre-line font-rounded text-lg font-semibold leading-snug sm:text-xl lg:text-2xl ${
+          className={`mt-2.5 max-w-lg whitespace-pre-line font-rounded text-base font-semibold leading-snug lg:text-lg ${
             textOverBanner ? 'text-white/90' : 'text-brand-900'
           }`}
         >
@@ -479,10 +547,10 @@ function HeroBlock({ hero, prefersReducedMotion, underNav = false }) {
       ) : null}
 
       {hero.ctaLabel ? (
-        <div className={`mt-6 flex flex-wrap gap-3 ${HERO_BUTTON_ALIGN[hero.textAlign] || ''}`}>
+        <div className={`mt-4 flex flex-wrap gap-3 ${HERO_BUTTON_ALIGN[hero.textAlign] || ''}`}>
           <SmartLink
             to={hero.ctaLink || ROUTES.produtos}
-            className="inline-flex min-h-[56px] items-center gap-3 rounded-full bg-brand-800 px-7 py-2.5 font-rounded text-lg font-extrabold text-white shadow-[0_10px_22px_-10px_rgba(70,33,122,0.7)] transition hover:scale-105 hover:bg-brand-900 lg:min-h-[64px] lg:gap-4 lg:px-9 lg:text-2xl"
+            className="inline-flex min-h-[44px] items-center gap-2.5 rounded-full bg-brand-800 px-5 py-2 font-rounded text-base font-extrabold text-white shadow-[0_8px_18px_-10px_rgba(70,33,122,0.7)] transition hover:scale-105 hover:bg-brand-900 lg:min-h-[48px] lg:px-6 lg:text-lg"
           >
             <EditableText path="hero.ctaLabel" value={hero.ctaLabel}>
               {hero.ctaLabel}
@@ -494,9 +562,9 @@ function HeroBlock({ hero, prefersReducedMotion, underNav = false }) {
     </div>
   ) : (
     <div aria-busy="true" aria-label="Carregando" className="max-w-4xl space-y-3">
-      <div className="h-10 w-11/12 max-w-2xl animate-pulse rounded-lg bg-white/70" />
-      <div className="h-10 w-2/3 max-w-md animate-pulse rounded-lg bg-white/70" />
-      <div className="mt-6 h-14 w-64 animate-pulse rounded-full bg-white/70" />
+      <div className="h-8 w-11/12 max-w-xl animate-pulse rounded-lg bg-white/70" />
+      <div className="h-8 w-2/3 max-w-sm animate-pulse rounded-lg bg-white/70" />
+      <div className="mt-4 h-11 w-52 animate-pulse rounded-full bg-white/70" />
     </div>
   );
 
@@ -569,12 +637,29 @@ function HeroBlock({ hero, prefersReducedMotion, underNav = false }) {
         />
       ) : null}
 
+      {showIllustration && trail ? (
+        <svg
+          aria-hidden="true"
+          data-testid="hero-trail"
+          className="pointer-events-none absolute inset-0 hidden h-full w-full lg:block"
+        >
+          <path
+            d={trailPath(trail)}
+            fill="none"
+            stroke="#9B5DE5"
+            strokeWidth="2.5"
+            strokeLinecap="round"
+            strokeDasharray="6 8"
+          />
+        </svg>
+      ) : null}
+
       {/* Onda branca na base do banner. */}
       <svg
         aria-hidden="true"
         viewBox="0 0 1440 120"
         preserveAspectRatio="none"
-        className="pointer-events-none absolute inset-x-0 bottom-0 h-14 w-full lg:h-28"
+        className="pointer-events-none absolute inset-x-0 bottom-0 h-9 w-full lg:h-16"
       >
         <path
           d="M0 60C240 10 420 100 720 60C1000 20 1200 90 1440 40V120H0z"
@@ -643,32 +728,16 @@ function HeroBlock({ hero, prefersReducedMotion, underNav = false }) {
         {textBlock}
 
         {showIllustration ? (
-          <div
+          <img
+            ref={illustrationRef}
             aria-hidden="true"
-            className="pointer-events-none absolute bottom-6 right-2 hidden lg:block xl:right-4"
-          >
-            <svg
-              viewBox="0 0 360 300"
-              className="absolute bottom-2 right-[78%] h-[220px] w-[264px] overflow-visible xl:h-[300px] xl:w-[360px]"
-            >
-              <path
-                d="M0 270C80 270 120 210 70 170C30 140-20 190 30 220C90 255 240 190 250 70C254 20 310-6 358 14"
-                fill="none"
-                stroke="#9B5DE5"
-                strokeWidth="3"
-                strokeLinecap="round"
-                strokeDasharray="7 9"
-              />
-            </svg>
-            <img
-              src="/enfeites/livros-e-lapis.webp"
-              alt=""
-              width="420"
-              height="420"
-              decoding="async"
-              className="relative h-[320px] w-[320px] xl:h-[420px] xl:w-[420px]"
-            />
-          </div>
+            src="/enfeites/material-escolar.webp"
+            alt=""
+            width="600"
+            height="560"
+            decoding="async"
+            className="pointer-events-none absolute bottom-3 right-3 hidden h-auto w-[230px] lg:block xl:right-4 xl:w-[280px]"
+          />
         ) : null}
 
         {grouped && showDecorations && !patterned ? (

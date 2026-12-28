@@ -47,7 +47,7 @@ module.exports = async function downloadHandler(req, res) {
     // JÁ ENVIADOS. Trocar para POST quebraria a entrega de todo pedido antigo,
     // e nenhum <a href> consegue emitir POST. O risco residual é contido de
     // outro jeito: token aleatório de 32 bytes, uso ÚNICO com claim atômico,
-    // validade de 72h, Referrer-Policy: no-referrer e Cache-Control: no-store
+    // sem prazo de validade, Referrer-Policy: no-referrer e Cache-Control: no-store
     // acima. Um token vazado em log já foi queimado no primeiro uso.
     const token = String(req.query?.token || '').trim();
     if (!token) {
@@ -180,7 +180,7 @@ module.exports = async function downloadHandler(req, res) {
     //
     // `first_used_at` e `download_count` são a prova de download que sobrevive
     // à reemissão do link e à purga de `download_logs` (M6 e B34): a devolução
-    // e o teto de 5 downloads leem daqui. A soma vem do valor lido acima, e é
+    // lê daqui. A soma vem do valor lido acima, e é
     // segura porque o UPDATE é condicionado ao MESMO token ainda não usado —
     // uma reemissão no meio troca o token e este claim não pega linha nenhuma.
     const claimedAt = new Date().toISOString();

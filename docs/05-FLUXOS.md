@@ -208,7 +208,7 @@ sequenceDiagram
     end
     alt Aprovado e reconciliado
         API->>DB: UPDATE atômico: só pending/rejected/cancelled → approved<br/>status completed, completed_at, payment_id
-        API->>DB: download_tokens em lote - 32 bytes, +72 h
+        API->>DB: download_tokens em lote - 32 bytes, sem prazo
         API->>API: 1ª aprovação: cria conta do comprador<br/>+ e-mail de confirmação do pedido
         API->>DB: outro pagamento já tinha aprovado:<br/>security_events duplicate_payment_approved
     end
@@ -246,11 +246,11 @@ flowchart TD
     H -->|não| H1[500 DOWNLOAD_UNAVAILABLE<br/>token preservado + download_url_not_storage]
     H -->|sim, bucket product_files| I[URL assinada de 5 min<br/>302 + Referrer-Policy no-referrer + no-store]
     I --> J[download_logs: IP, UA, data]
-    D --> K[Atualizar: reemite link usado ou vencido<br/>novo token +72 h, até 5 downloads por item]
+    D --> K[Atualizar: reemite link usado<br/>novo token sem prazo e sem limite de downloads]
 ```
 
-**Cliente vê.** Um botão "Baixar" por arquivo. O link vale uma vez e por 72 h; o botão "Atualizar"
-gera link novo até 5 downloads por item — depois disso o item aparece sem botão. Cliente logado
+**Cliente vê.** Um botão "Baixar" por arquivo. O link vale uma vez e não tem prazo (acesso vitalício); o botão "Atualizar"
+gera link novo quantas vezes for preciso (sem limite de downloads). Cliente logado
 vê o histórico em `/downloads` via `GET /api/customer-orders` (filtrado pelo `customer_id` do
 cookie; pedidos antigos de convidado com o mesmo e-mail confirmado são adotados pela conta). Sem
 login, o link do e-mail continua valendo; logado com **outra** conta, o download é recusado (403).
@@ -701,7 +701,7 @@ Fica com a administração da plataforma: rotação de segredos e auditoria de `
 
 1. Pedir para entrar na conta e abrir `/downloads?order=<order_code>` e clicar em "Atualizar": o
    `verify-payment` consulta o Mercado Pago, aprova se for o caso e reemite link usado ou vencido
-   (até 5 downloads por item).
+   (sem limite de downloads).
 2. A dona confere em Pedidos se o pagamento está aprovado. A administração da plataforma não tem
    tela de pedidos: consulta no Supabase.
 3. Mercado Pago aprovado e pedido não: procurar `payment_amount_mismatch` ou

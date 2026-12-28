@@ -17,9 +17,9 @@ import { EditableText } from './EditableText';
 // só aparece do `xl` para cima, onde há largura). `size` vem de NAV_SIZES. A
 // página atual fica num roxo mais escuro; a "sombra" de baixo dá o relevo.
 const NAV_PILL =
-  'inline-flex items-center gap-2 whitespace-nowrap rounded-2xl font-rounded font-bold text-white transition';
-const NAV_LINK_IDLE = 'bg-brand-700 shadow-[0_3px_0_#5e2da0] hover:bg-brand-800';
-const NAV_LINK_ACTIVE = 'bg-brand-900 shadow-[0_3px_0_#2e1065]';
+  'inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl font-rounded font-bold text-white transition';
+const NAV_LINK_IDLE = 'bg-brand-700 shadow-[0_2px_0_#5e2da0] hover:bg-brand-800';
+const NAV_LINK_ACTIVE = 'bg-brand-900 shadow-[0_2px_0_#2e1065]';
 // "Entrar" (ou o nome de quem entrou): texto roxo, sem fundo, como no modelo.
 const NAV_ACCOUNT_IDLE = 'text-brand-800 hover:bg-brand-100';
 const NAV_ACCOUNT_ACTIVE = 'bg-brand-100 text-brand-900';
@@ -73,40 +73,40 @@ const DESKTOP_MEDIA_QUERY = '(min-width: 1024px)';
 // a barra — numa barra alta, links de 14 px ficavam perdidos.
 const NAV_SIZES = {
   small: {
-    vars: '[--nav-h:64px] lg:[--nav-h:84px]',
-    top: 'pt-2 lg:pt-3',
-    bar: 'h-14 lg:h-[72px]',
-    logo: 'h-9 lg:h-12',
-    logoFull: 'h-11 lg:h-14',
-    text: 'text-base lg:text-lg',
-    link: 'min-h-[40px] px-2.5 text-sm xl:px-3.5',
-    button: 'h-11 w-11',
-    iconSize: 'text-xl',
-    divider: 'h-10',
+    vars: '[--nav-h:56px] lg:[--nav-h:60px]',
+    top: 'pt-2',
+    bar: 'h-12 lg:h-[52px]',
+    logo: 'h-7 lg:h-9',
+    logoFull: 'h-9 lg:h-10',
+    text: 'text-sm lg:text-base',
+    link: 'min-h-[34px] px-2.5 text-[13px]',
+    button: 'h-10 w-10',
+    iconSize: 'text-lg',
+    divider: 'h-7',
   },
   medium: {
-    vars: '[--nav-h:72px] lg:[--nav-h:108px]',
-    top: 'pt-2 lg:pt-4',
-    bar: 'h-16 lg:h-[92px]',
-    logo: 'h-10 lg:h-14',
-    logoFull: 'h-12 lg:h-[72px]',
-    text: 'text-lg lg:text-xl',
-    link: 'min-h-[44px] px-3 text-sm xl:px-4 xl:text-base',
-    button: 'h-11 w-11 lg:h-12 lg:w-12',
-    iconSize: 'text-xl lg:text-2xl',
-    divider: 'h-12',
+    vars: '[--nav-h:60px] lg:[--nav-h:70px]',
+    top: 'pt-2 lg:pt-2.5',
+    bar: 'h-[52px] lg:h-[60px]',
+    logo: 'h-8 lg:h-10',
+    logoFull: 'h-10 lg:h-12',
+    text: 'text-base',
+    link: 'min-h-[36px] px-2.5 text-[13px] xl:px-3',
+    button: 'h-11 w-11',
+    iconSize: 'text-xl',
+    divider: 'h-8',
   },
   large: {
-    vars: '[--nav-h:76px] lg:[--nav-h:132px]',
-    top: 'pt-2 lg:pt-5',
-    bar: 'h-[68px] lg:h-28',
-    logo: 'h-10 lg:h-16',
-    logoFull: 'h-[52px] lg:h-[88px]',
-    text: 'text-lg lg:text-xl xl:text-[1.6875rem]',
-    link: 'min-h-[44px] px-3 text-sm xl:min-h-[52px] xl:px-[18px] xl:text-[17px]',
-    button: 'h-11 w-11 lg:h-[52px] lg:w-[52px]',
-    iconSize: 'text-xl lg:text-[1.75rem]',
-    divider: 'h-16',
+    vars: '[--nav-h:64px] lg:[--nav-h:80px]',
+    top: 'pt-2 lg:pt-3',
+    bar: 'h-14 lg:h-[68px]',
+    logo: 'h-9 lg:h-11',
+    logoFull: 'h-11 lg:h-14',
+    text: 'text-base xl:text-lg',
+    link: 'min-h-[36px] px-2.5 text-[13px] xl:min-h-[38px] xl:px-3.5 xl:text-sm',
+    button: 'h-11 w-11',
+    iconSize: 'text-xl',
+    divider: 'h-9',
   },
 };
 
@@ -116,7 +116,7 @@ const NAV_SIZES = {
 // fica inteiro dentro dele (`logoFull`). A imagem enviada usa `logo`.
 // `vars` publica a altura total da barra em `--nav-h`: o banner da home sobe
 // esse tanto para o fundo dele aparecer por trás do cartão.
-const DEFAULT_NAV_LOGO = '/logo-redonda.png';
+const DEFAULT_NAV_LOGO = '/logo-loja.webp';
 
 /**
  * Logo do rodapé: a imagem enviada no painel ou a coruja padrão. Na barra do
@@ -293,14 +293,14 @@ export function Shell({ children, storeContent: previewContent = null }) {
         ref={navRef}
         className={`pointer-events-none sticky top-0 z-30 px-3 lg:px-6 ${navSize.top}`}
       >
-        <div className="pointer-events-auto mx-auto max-w-7xl overflow-hidden rounded-3xl bg-white shadow-[0_16px_36px_-16px_rgba(70,33,122,0.5)] lg:rounded-[2rem]">
+        <div className="pointer-events-auto mx-auto max-w-6xl overflow-hidden rounded-2xl bg-white shadow-[0_12px_28px_-14px_rgba(70,33,122,0.5)] lg:rounded-3xl">
           <div
-            className={`flex items-center justify-between gap-2 pl-2.5 pr-2 lg:gap-3 lg:pl-3.5 lg:pr-6 ${navSize.bar}`}
+            className={`flex items-center justify-between gap-2 pl-2 pr-1.5 lg:gap-3 lg:pl-2.5 lg:pr-4 ${navSize.bar}`}
           >
             <Link
               to={ROUTES.home}
               aria-label={showBrandName ? undefined : brandName}
-              className="flex min-h-[44px] min-w-0 items-center gap-2.5 lg:gap-3.5"
+              className="flex min-h-[44px] min-w-0 items-center gap-2 lg:gap-2.5"
             >
               <img
                 src={navigation.logoUrl || DEFAULT_NAV_LOGO}
@@ -321,10 +321,10 @@ export function Shell({ children, storeContent: previewContent = null }) {
 
             <span
               aria-hidden="true"
-              className={`hidden w-[3px] shrink-0 rounded-full bg-brand-800 xl:block ${navSize.divider}`}
+              className={`hidden w-0.5 shrink-0 rounded-full bg-brand-800 xl:block ${navSize.divider}`}
             />
 
-            <ul className="hidden items-center gap-1.5 lg:flex xl:gap-2">
+            <ul className="hidden min-w-0 flex-1 items-center justify-center gap-1.5 lg:flex xl:gap-2">
               <li>
                 <NavLink to={ROUTES.home} end className={desktopLinkClass}>
                   <i className={`bi bi-house-fill ${NAV_ICON}`} aria-hidden="true" /> Início
@@ -372,7 +372,7 @@ export function Shell({ children, storeContent: previewContent = null }) {
 
             <span
               aria-hidden="true"
-              className={`hidden w-[3px] shrink-0 rounded-full bg-brand-800 xl:block ${navSize.divider}`}
+              className={`hidden w-0.5 shrink-0 rounded-full bg-brand-800 xl:block ${navSize.divider}`}
             />
 
             <div className="flex items-center gap-1">

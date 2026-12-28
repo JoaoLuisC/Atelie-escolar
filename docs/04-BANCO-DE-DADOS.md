@@ -140,19 +140,19 @@ Produto comprado por usuário: uma linha por (usuário, produto, pedido).
 
 Tokens de download. Só backend.
 
-| Coluna         | Tipo                 | Notas                                                                                                                |
-| -------------- | -------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `token`        | text PK              | 256 bits em hex                                                                                                      |
-| `order_id`     | uuid FK → `orders`   | ON DELETE CASCADE. UNIQUE `(order_id, product_id)`: webhook reentregue não duplica                                   |
-| `product_id`   | uuid FK → `products` | ON DELETE CASCADE                                                                                                    |
-| `product_name` | text                 | Retrato                                                                                                              |
-| `used`         | boolean              | Vira `true` no download (UPDATE condicional atômico). O `verify-payment` reemite token novo até 5 downloads por item |
-| `used_at`      | timestamptz nullable |                                                                                                                      |
-| `expires_at`   | timestamptz          | 72h a partir da emissão ou reemissão                                                                                 |
-| `created_at`   | timestamptz          |                                                                                                                      |
+| Coluna         | Tipo                 | Notas                                                                                                                   |
+| -------------- | -------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `token`        | text PK              | 256 bits em hex                                                                                                         |
+| `order_id`     | uuid FK → `orders`   | ON DELETE CASCADE. UNIQUE `(order_id, product_id)`: webhook reentregue não duplica                                      |
+| `product_id`   | uuid FK → `products` | ON DELETE CASCADE                                                                                                       |
+| `product_name` | text                 | Retrato                                                                                                                 |
+| `used`         | boolean              | Vira `true` no download (UPDATE condicional atômico). O `verify-payment` reemite token novo sempre que o link foi usado |
+| `used_at`      | timestamptz nullable |                                                                                                                         |
+| `expires_at`   | timestamptz          | nulo: o link não vence (acesso vitalício)                                                                               |
+| `created_at`   | timestamptz          |                                                                                                                         |
 
 Também `first_used_at` (timestamptz, 1º download) e `download_count` (int, downloads entregues): a
-reemissão do link não apaga nenhum dos dois. Servem de teto de 5 por item e de prova na devolução.
+reemissão do link não apaga nenhum dos dois. Servem de prova na devolução.
 
 ### `download_logs`
 

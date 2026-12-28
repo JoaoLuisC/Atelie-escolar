@@ -146,10 +146,10 @@ describe('HomePage · banner com foto, degradê e enfeites', () => {
     expect(pattern).toHaveAttribute('aria-hidden', 'true');
     expect(pattern.querySelector('image')).toHaveAttribute('href', '/enfeites/coruja.webp');
     expect(pattern.querySelectorAll('pattern svg').length).toBeGreaterThanOrEqual(8);
-    // A única imagem é a ilustração de livros e lápis, decorativa.
+    // A única imagem é a ilustração de material escolar, decorativa.
     const images = hero.querySelectorAll('img');
     expect(images).toHaveLength(1);
-    expect(images[0]).toHaveAttribute('src', '/enfeites/livros-e-lapis.webp');
+    expect(images[0]).toHaveAttribute('src', '/enfeites/material-escolar.webp');
     expect(images[0]).toHaveAttribute('alt', '');
     expect(hero).not.toHaveTextContent('⭐');
   });
