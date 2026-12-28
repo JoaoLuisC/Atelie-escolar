@@ -256,6 +256,20 @@ export function heroGradientStops(hero) {
 }
 
 /**
+ * O fundo do banner como valor de CSS (`background`), ou `undefined` quando a
+ * loja usa o fundo padrão do tema (aí vale a classe do próprio banner).
+ */
+export function heroBackgroundCss(hero) {
+  const colors = heroGradientStops(hero);
+  const angle = Number.isFinite(Number(hero?.gradientAngle)) ? Number(hero.gradientAngle) : 135;
+  return {
+    solid: colors[0],
+    linear: `linear-gradient(${angle}deg, ${colors.join(', ')})`,
+    radial: `radial-gradient(circle, ${colors.join(', ')})`,
+  }[hero?.backgroundStyle];
+}
+
+/**
  * Quebra um título em partes normais e destacadas. A admin marca o destaque
  * com asteriscos: `feitos com *cuidado*` → "cuidado" sai colorido.
  * Asterisco sem par fica como texto.

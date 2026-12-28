@@ -1,12 +1,12 @@
 import { useContext, useEffect, useRef, useState } from 'react';
 import PropTypes from 'prop-types';
-import { OwlLogo } from './OwlLogo';
+import { StoreLogo } from './StoreLogo';
+import { StoreContentContext } from './store-content-context';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { CartContext } from '../providers/CartProvider';
 import { useToast } from '../hooks/useToast';
 import { CartDrawer } from './CartDrawer';
-import { NewsletterSignup } from './NewsletterSignup';
 import { ROUTES } from '../constants/routes';
 import { SELLER } from '../constants/seller';
 import { DEFAULT_HOME_CONTENT, mergeHomeContent, stripHighlights } from '../constants/home-content';
@@ -119,7 +119,7 @@ const NAV_SIZES = {
 const DEFAULT_NAV_LOGO = '/logo-loja.webp';
 
 /**
- * Logo do rodapé: a imagem enviada no painel ou a coruja padrão. Na barra do
+ * Logo do rodapé: a imagem enviada no painel ou a logo redonda da loja. Na barra do
  * topo, sem imagem enviada, entra a logo redonda da loja (DEFAULT_NAV_LOGO) à
  * esquerda do nome.
  */
@@ -136,7 +136,7 @@ function BrandLogo({ url, size }) {
       />
     );
   }
-  return <OwlLogo size={size} />;
+  return <StoreLogo size={size} />;
 }
 
 BrandLogo.propTypes = {
@@ -542,7 +542,7 @@ export function Shell({ children, storeContent: previewContent = null }) {
       </nav>
 
       <main id="conteudo" tabIndex={-1} className="flex-1 focus:outline-none">
-        {children}
+        <StoreContentContext.Provider value={storeContent}>{children}</StoreContentContext.Provider>
       </main>
 
       <footer id="contato" className="border-t border-slate-800 bg-slate-950 text-slate-300">
@@ -550,9 +550,13 @@ export function Shell({ children, storeContent: previewContent = null }) {
           <div className="grid gap-10 md:grid-cols-4">
             <div className="md:col-span-2 md:pr-8">
               <Link to={ROUTES.home} className="inline-flex min-h-[44px] items-center gap-2.5">
-                <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-white">
-                  <BrandLogo url={footerLogoUrl} size={30} />
-                </span>
+                {footerLogoUrl ? (
+                  <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-white">
+                    <BrandLogo url={footerLogoUrl} size={30} />
+                  </span>
+                ) : (
+                  <BrandLogo size={44} />
+                )}
                 <EditableText
                   path="footer.title"
                   value={footer.title}
@@ -661,10 +665,6 @@ export function Shell({ children, storeContent: previewContent = null }) {
                 ) : null}
               </ul>
             </div>
-          </div>
-
-          <div className="mt-12 border-t border-slate-800 pt-8">
-            <NewsletterSignup source="footer" className="mx-auto max-w-md" />
           </div>
 
           {/* LOJA-36: slate-500 sobre slate-950 dava ~4,2:1 em texto de 12 px
