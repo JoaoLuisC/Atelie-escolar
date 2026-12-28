@@ -84,9 +84,9 @@ describe('HomePage · conteúdo configurável', () => {
 
     await screen.findByRole('heading', { level: 1 });
     expect(screen.queryByText(/Carla M\./)).toBeNull();
-    // O rodapé (Shell) tem o próprio ícone do Instagram; o que some é o botão
-    // da seção, que mostra o @ da conta.
-    expect(screen.queryByText('@profamarciarcardoso')).toBeNull();
+    // O rodapé (Shell) tem o próprio botão do Instagram, com o @ da conta; o
+    // que some é o botão da seção. Sobra um só.
+    expect(screen.getAllByText('@profamarciarcardoso')).toHaveLength(1);
   });
 });
 

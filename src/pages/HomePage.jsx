@@ -17,6 +17,7 @@ import {
 } from '../constants/home-content';
 import { EditableText } from '../components/EditableText';
 import { useEditContext } from '../components/edit-context';
+import { useStoreContent, useStoreContentReady } from '../components/store-content-context';
 import { SCHOOL_DOODLES, SchoolPattern } from '../components/SchoolDoodles';
 import { useHeroTextHoles } from '../hooks/useHeroTextHoles';
 import { productImageProps } from '../utils/optimized-image';
@@ -733,6 +734,19 @@ function HeroBlock({ hero, prefersReducedMotion, underNav = false }) {
         ) : null}
       </div>
     </section>
+  );
+}
+
+/**
+ * O mesmo topo da home (título, botão, figura e trilha) para outras páginas
+ * da loja, com o conteúdo que a moldura (Shell) já carregou.
+ */
+export function StoreHero() {
+  const { hero } = useStoreContent();
+  const ready = useStoreContentReady();
+  const prefersReducedMotion = usePrefersReducedMotion();
+  return (
+    <HeroBlock hero={ready ? hero : null} prefersReducedMotion={prefersReducedMotion} underNav />
   );
 }
 
