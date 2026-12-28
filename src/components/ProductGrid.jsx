@@ -74,7 +74,7 @@ function ProductCard({ onAddToCart, product }) {
       >
         {product.image ? (
           <img
-            {...productImageProps(product.image, 384, 828)}
+            {...productImageProps(product.image, 256, 640)}
             alt=""
             loading="lazy"
             decoding="async"
@@ -97,7 +97,7 @@ function ProductCard({ onAddToCart, product }) {
         </span>
       </Link>
 
-      <div className="flex flex-1 flex-col p-2.5 sm:p-4">
+      <div className="flex flex-1 flex-col p-2.5 sm:p-4 lg:p-3">
         {category ? (
           <span className="mb-2 hidden w-fit rounded-full bg-brand-50 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide text-brand-700 sm:inline-flex">
             {category}
@@ -151,7 +151,7 @@ function ProductCard({ onAddToCart, product }) {
           <Link
             to={productHref}
             aria-label={`Detalhes de ${product.name}`}
-            className="hidden min-h-[44px] items-center justify-center rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 sm:inline-flex"
+            className="hidden min-h-[44px] items-center justify-center rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 sm:inline-flex lg:hidden"
           >
             Detalhes
           </Link>
@@ -210,7 +210,7 @@ export function ProductGrid({
     return (
       <>
         <p className="mb-3 text-sm text-slate-500">Carregando catálogo…</p>
-        <div className="grid grid-cols-2 gap-3 sm:gap-5 lg:grid-cols-3">
+        <div className="grid grid-cols-2 gap-3 sm:gap-5 lg:grid-cols-4 lg:gap-4">
           {Array.from({ length: 6 }, (_, i) => i).map((skeletonId) => (
             <ProductSkeletonCard key={skeletonId} />
           ))}
@@ -268,7 +268,7 @@ export function ProductGrid({
   }
 
   return (
-    <div className="grid grid-cols-2 gap-3 sm:gap-5 lg:grid-cols-3">
+    <div className="grid grid-cols-2 gap-3 sm:gap-5 lg:grid-cols-4 lg:gap-4">
       {products.map((product) => (
         <ProductCard key={product.id} onAddToCart={onAddToCart} product={product} />
       ))}
