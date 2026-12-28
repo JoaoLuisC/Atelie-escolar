@@ -18,6 +18,7 @@ import {
 import { EditableText } from '../components/EditableText';
 import { useEditContext } from '../components/edit-context';
 import { SCHOOL_DOODLES, SchoolPattern } from '../components/SchoolDoodles';
+import { useHeroTextHoles } from '../hooks/useHeroTextHoles';
 
 // LOJA-13: o JSON-LD apontava para `profamarciarcardoso.com.br`, domínio que
 // não resolve DNS. A origem agora é a do próprio site no ar (a mesma que o
@@ -119,61 +120,6 @@ const GROUPED_BOTTOM = {
 };
 
 /** O desenho de um enfeite: imagem enviada, emoji ou SVG. */
-// Folga em volta de cada linha de texto, para a estampa não encostar nas letras.
-const HOLE_PAD_X = 14;
-const HOLE_PAD_Y = 6;
-
-/**
- * Onde está o texto do banner (cada LINHA do título e da frase, e o botão), em
- * px a partir do canto do banner. A estampa usa isso para não passar atrás das
- * letras. Mede de novo quando o banner muda de tamanho (tela girou, janela
- * redimensionada) e quando a fonte termina de carregar.
- */
-function useHeroTextHoles(sectionRef, textRef, signature) {
-  const [holes, setHoles] = useState([]);
-  useEffect(() => {
-    const section = sectionRef.current;
-    const text = textRef.current;
-    if (!section || !text || typeof ResizeObserver === 'undefined') return undefined;
-    let alive = true;
-    const measure = () => {
-      if (!alive) return;
-      const base = section.getBoundingClientRect();
-      const next = [];
-      text.querySelectorAll('h1, p, a').forEach((element) => {
-        let rects = [element.getBoundingClientRect()];
-        if (element.tagName !== 'A') {
-          // Uma caixa por linha de texto, do tamanho do que está escrito —
-          // não a largura inteira do bloco.
-          const range = document.createRange();
-          range.selectNodeContents(element);
-          rects = [...range.getClientRects()];
-        }
-        rects.forEach((rect) => {
-          if (rect.width < 2 || rect.height < 2) return;
-          next.push({
-            x: Math.round(rect.left - base.left - HOLE_PAD_X),
-            y: Math.round(rect.top - base.top - HOLE_PAD_Y),
-            width: Math.round(rect.width + HOLE_PAD_X * 2),
-            height: Math.round(rect.height + HOLE_PAD_Y * 2),
-          });
-        });
-      });
-      setHoles((previous) => (JSON.stringify(previous) === JSON.stringify(next) ? previous : next));
-    };
-    // O observador já chama `measure` uma vez ao começar a observar.
-    const observer = new ResizeObserver(measure);
-    observer.observe(section);
-    observer.observe(text);
-    document.fonts?.ready?.then(measure);
-    return () => {
-      alive = false;
-      observer.disconnect();
-    };
-  }, [sectionRef, textRef, signature]);
-  return holes;
-}
-
 /**
  * Pontas da trilha pontilhada do banner, em px dentro da seção: sai da borda
  * direita do botão e chega na ilustração. `null` enquanto um dos dois não está
@@ -530,7 +476,7 @@ function HeroBlock({ hero, prefersReducedMotion, underNav = false }) {
   const textBlock = hero ? (
     <div
       ref={textRef}
-      className={`max-w-4xl ${showIllustration ? 'lg:max-w-[min(56rem,calc(100%-19rem))]' : ''} ${HERO_BLOCK_ALIGN[hero.textAlign] || ''}`}
+      className={`max-w-4xl ${showIllustration ? 'lg:max-w-[min(56rem,calc(100%-15rem))]' : ''} ${HERO_BLOCK_ALIGN[hero.textAlign] || ''}`}
       style={{ textAlign: hero.textAlign || 'left' }}
     >
       <h1
@@ -745,7 +691,7 @@ function HeroBlock({ hero, prefersReducedMotion, underNav = false }) {
             width="640"
             height="640"
             decoding="async"
-            className="pointer-events-none absolute bottom-3 right-3 hidden h-auto w-[230px] lg:block xl:right-4 xl:w-[280px]"
+            className="pointer-events-none absolute bottom-9 right-4 hidden h-auto w-[180px] lg:block xl:bottom-10 xl:right-6 xl:w-[210px]"
           />
         ) : null}
 

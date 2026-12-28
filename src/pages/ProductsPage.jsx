@@ -2,6 +2,7 @@ import PropTypes from 'prop-types';
 import { useEffect } from 'react';
 import { SEO } from '../components/SEO';
 import { Shell } from '../components/Shell';
+import { PageBanner } from '../components/PageBanner';
 import { ProductGrid } from '../components/ProductGrid';
 import { ProductSidebar } from '../components/ProductSidebar';
 import { SortDropdown } from '../components/SortDropdown';
@@ -60,26 +61,29 @@ export function ProductsPage() {
         description="Banners, painéis e atividades pedagógicas em PDF, organizados por categoria. Pague uma vez e use o ano todo na sala de aula."
         pathname="/produtos"
       />
-      <section className="relative overflow-hidden bg-gradient-to-br from-brand-100 via-white to-sky-50">
-        <div
-          aria-hidden="true"
-          className="absolute -top-24 -left-24 h-72 w-72 rounded-full bg-brand-400/30 blur-3xl"
-        />
-        <div
-          aria-hidden="true"
-          className="absolute -bottom-24 -right-24 h-72 w-72 rounded-full bg-accent-sky/20 blur-3xl"
-        />
-
-        <div className="relative mx-auto max-w-6xl px-4 py-8 sm:py-12 lg:px-6 lg:py-16">
-          <h1 className="font-display text-3xl font-extrabold text-slate-900 sm:text-4xl lg:text-5xl">
-            Banners para toda
-            <br />
-            <span className="bg-gradient-to-r from-brand-600 to-accent-pink bg-clip-text text-transparent">
-              ocasião escolar
-            </span>
-          </h1>
-        </div>
-      </section>
+      <PageBanner>
+        <h1 className="font-rounded text-2xl font-black leading-[1.2] text-brand-900 sm:text-[1.75rem] lg:text-[2rem] xl:text-[2.25rem]">
+          Banners para toda
+          <br />
+          <span className="relative inline-block whitespace-nowrap font-script text-[1.15em] font-normal leading-none text-brand-700">
+            ocasião escolar
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 300 16"
+              preserveAspectRatio="none"
+              className="absolute -bottom-[0.22em] left-0 h-[0.22em] w-full"
+            >
+              <path
+                d="M4 10C70 2 160 2 296 8"
+                fill="none"
+                stroke="#d4b8ff"
+                strokeWidth="7"
+                strokeLinecap="round"
+              />
+            </svg>
+          </span>
+        </h1>
+      </PageBanner>
 
       <section className="mx-auto max-w-6xl px-4 py-5 sm:py-8 lg:px-6">
         <div className="flex flex-col gap-6 lg:flex-row">
