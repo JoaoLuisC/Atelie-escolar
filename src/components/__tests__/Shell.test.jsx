@@ -195,7 +195,7 @@ describe('Shell · logo, rodapé e prévia', () => {
     expect(nav).not.toHaveTextContent('*');
     // A logo redonda fica à esquerda do nome (decorativa: o nome já está escrito).
     const logo = nav.querySelector('img');
-    expect(logo).toHaveAttribute('src', '/logo-redonda.png');
+    expect(logo).toHaveAttribute('src', '/logo-loja.webp');
     expect(logo.compareDocumentPosition(screen.getByText('Profa. Márcia'))).toBe(
       Node.DOCUMENT_POSITION_FOLLOWING,
     );

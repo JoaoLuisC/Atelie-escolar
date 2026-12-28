@@ -79,14 +79,14 @@ async function createDownloadTokens(order, items) {
   ];
 
   if (uniqueItems.length) {
-    const now = Date.now();
     const payload = uniqueItems.map((item) => ({
       token: crypto.randomBytes(32).toString('hex'),
       order_id: order.id,
       product_id: item.product_id,
       product_name: item.product_name,
       used: false,
-      expires_at: new Date(now + 72 * 60 * 60 * 1000).toISOString(),
+      // Sem prazo: o link vale até ser usado (acesso vitalício à compra).
+      expires_at: null,
       created_at: new Date().toISOString(),
     }));
 

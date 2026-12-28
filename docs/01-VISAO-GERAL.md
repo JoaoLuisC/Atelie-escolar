@@ -57,7 +57,7 @@ Atores técnicos:
 - Devolução pelo histórico em `/downloads` com regra por download: até 7 dias e sem baixar, desistência com um clique; depois de baixar (ou de 7 dias), pedido de suporte com motivo. O checkout exige a caixa de ciência dessa regra. O estorno continua manual, no Mercado Pago (texto dos Termos pendente de revisão jurídica).
 - Aprovação pelo webhook do Mercado Pago, com polling na tela como reserva.
 - E-mail de confirmação do pedido na primeira aprovação (idempotente).
-- Download por token de uso único, entregue por URL assinada do Storage; até 5 downloads por item, com reemissão do link pelo botão "Atualizar" em `/downloads`.
+- Download por token de uso único, entregue por URL assinada do Storage; acesso vitalício (sem prazo e sem limite de downloads), com reemissão do link pelo botão "Atualizar" em `/downloads`.
 - Carrinho abandonado salvo e lembrado por e-mail (com consentimento).
 
 Fluxos completos em [05-FLUXOS](./05-FLUXOS.md).

@@ -236,8 +236,7 @@ describe('createTokensForOrder — lote com ignore-duplicates (§2.3.a)', () => 
 // A tela promete: "se o link já tiver sido usado, clique em Atualizar para
 // gerar novos links". Antes, o token usado voltava igual e o botão "Baixar"
 // levava a 401. Agora, para pedido APROVADO, o token usado ou expirado é
-// trocado por outro — até o teto de downloads por item, contado em
-// `download_logs`.
+// trocado por outro, sem teto de downloads: o acesso à compra é vitalício.
 // ════════════════════════════════════════════════════════════════════
 describe('reemissão de link gasto (ACH-01)', () => {
   const ambienteOriginal = {};
@@ -298,7 +297,8 @@ describe('reemissão de link gasto (ACH-01)', () => {
     expect(linha.token).not.toBe(TOKEN_DO_WEBHOOK);
     expect(linha.token).toMatch(/^[0-9a-f]{64}$/);
     expect(linha.used).toBe(false);
-    expect(new Date(linha.expires_at).getTime()).toBeGreaterThan(Date.now());
+    // Sem prazo: o acesso à compra é vitalício.
+    expect(linha.expires_at).toBeNull();
 
     const [respondido] = res.body.order.downloadTokens;
     expect(respondido.token).toBe(linha.token);
@@ -324,32 +324,21 @@ describe('reemissão de link gasto (ACH-01)', () => {
     expect(res.body.order.downloadTokens[0].available).toBe(true);
   });
 
-  it('no teto de downloads do item, NÃO reemite e marca o link como indisponível', async () => {
-    const { store, handler } = arrange({ order: pedidoAprovado(), tokens: [tokenGasto()] });
-    store.state.download_logs.push(...downloads(5));
+  it('não há teto de downloads: depois de muitos downloads o link ainda é reemitido', async () => {
+    const { store, handler } = arrange({
+      order: pedidoAprovado(),
+      tokens: [tokenGasto({ download_count: 12 })],
+    });
+    store.state.download_logs.push(...downloads(12));
 
     const res = createMockRes();
     await handler(verifyRequest(), res);
 
     const [linha] = store.rows('download_tokens');
-    expect(linha.token).toBe(TOKEN_DO_WEBHOOK);
-    expect(linha.used).toBe(true);
-    expect(res.body.order.downloadTokens[0].available).toBe(false);
-  });
-
-  it('o teto vale mesmo depois da purga dos logs: conta download_count do token (B34)', async () => {
-    // `download_logs` some em 12 meses (purge_old_logs). Contando só os logs,
-    // o teto virava "5 a cada 12 meses".
-    const { store, handler } = arrange({
-      order: pedidoAprovado(),
-      tokens: [tokenGasto({ download_count: 5 })],
-    });
-
-    const res = createMockRes();
-    await handler(verifyRequest(), res);
-
-    expect(store.rows('download_tokens')[0].token).toBe(TOKEN_DO_WEBHOOK);
-    expect(res.body.order.downloadTokens[0].available).toBe(false);
+    expect(linha.token).not.toBe(TOKEN_DO_WEBHOOK);
+    expect(linha.used).toBe(false);
+    expect(linha.expires_at).toBeNull();
+    expect(res.body.order.downloadTokens[0].available).toBe(true);
   });
 
   it('reemitir NÃO apaga a prova de download usada na devolução (M6)', async () => {

@@ -263,7 +263,7 @@ conta do cliente e envia a confirmação (`lib/order-confirmation.js`). **Body:*
 }
 ```
 
-Em pedido aprovado, link usado ou expirado é reemitido (novo token, +72 h) até 5 downloads por item
+Em pedido aprovado, link usado é reemitido (novo token, sem prazo), sem limite de downloads
 (`download_tokens.download_count`, ou `download_logs` se for maior); acima disso, `available: false`.
 A resposta sai com `Cache-Control: no-store`. Pedido inexistente e e-mail que não bate dão o
 mesmo 404 (comparação timing-safe, evento `verify_payment_email_mismatch`).
@@ -277,7 +277,7 @@ Notificação do Mercado Pago (`{ type, data: { id } }`).
 - `approved` que não reconcilia valor/moeda (`checkPaymentIntegrity`) → 200 sem aprovar, evento
   `payment_amount_mismatch`.
 - `approved` que reconcilia → transição atômica e idempotente para `approved` (só a partir de
-  `pending`/`rejected`/`cancelled`: pedido estornado não volta), tokens de download (72 h),
+  `pending`/`rejected`/`cancelled`: pedido estornado não volta), tokens de download (sem prazo, uso único),
   provisionamento da conta, e-mail de confirmação e evento `payment_approved`. Segundo pagamento
   aprovado no mesmo pedido → evento `duplicate_payment_approved` (erro, alerta); nada é estornado
   automaticamente.

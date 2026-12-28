@@ -358,7 +358,8 @@ describe('reconciliação de valor pago × total do pedido (P0-1)', () => {
       expect(tokens[0].used).toBe(false);
       // 32 bytes aleatórios em hex — o token é a credencial de entrega.
       expect(tokens[0].token).toMatch(/^[0-9a-f]{64}$/);
-      expect(new Date(tokens[0].expires_at).getTime()).toBeGreaterThan(Date.now());
+      // Sem prazo: o acesso à compra é vitalício.
+      expect(tokens[0].expires_at).toBeNull();
 
       // A transição precisa ser condicional (só de um estado em aberto), senão
       // reentrega do MP sobrescreve completed_at e um pedido estornado volta a

@@ -419,9 +419,9 @@ export function TermsPage() {
           3 dias úteis para compensar.
         </li>
         <li>
-          Cada link é de <strong>uso único</strong> e vale por <strong>72 horas</strong>. Se
-          precisar baixar de novo, um novo link pode ser gerado na página de downloads, até 5 vezes
-          por produto comprado.
+          O acesso ao que você comprou é <strong>vitalício</strong>: os links não têm prazo para
+          vencer. Cada link é de <strong>uso único</strong>; se precisar baixar de novo, um novo
+          link pode ser gerado na página de downloads, quantas vezes você precisar.
         </li>
         <li>
           Se tiver qualquer problema para baixar, escreva para <ContactLink /> com o número do

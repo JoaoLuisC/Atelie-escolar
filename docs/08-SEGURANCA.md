@@ -245,14 +245,14 @@ de cliente ou código de pedido.
 
 ## 5. Downloads
 
-- Token opaco de 256 bits, criado na aprovação, TTL de 72h, em `download_tokens`. É credencial de
+- Token opaco de 256 bits, criado na aprovação, sem prazo de validade (uso único), em `download_tokens`. É credencial de
   portador: sem login, o link do e-mail abre. **Com sessão de cliente de outra conta** (o
   `customer_id` do pedido é outro), o `/api/download` devolve 403 e grava
   `download_token_other_customer`, antes de gastar o token.
 - `/api/download?token=…` confere existência, validade e uso; o claim `used = true` é um UPDATE
   condicional atômico (requisição repetida ou concorrente recebe 401).
 - Reemissão: para pedido aprovado, `/api/verify-payment` (código + e-mail) troca token usado ou
-  vencido por um novo, até 5 downloads por item contados em `download_logs`.
+  vencido por um novo, sem limite de downloads (acesso vitalício).
 - Entrega por signed URL do Storage de 5 min, **só do bucket privado `product_files`** (e do de
   `SUPABASE_STORAGE_BUCKET`, se configurado), sem travessia de caminho. `product_images` e
   `product_videos` são públicos (vitrine): arquivo pago apontado para lá ficaria aberto a qualquer

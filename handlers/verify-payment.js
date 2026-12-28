@@ -187,7 +187,8 @@ async function createTokensForOrder(order, items) {
         product_id: item.product_id,
         product_name: item.product_name,
         used: false,
-        expires_at: new Date(agora + TOKEN_TTL_MS).toISOString(),
+        // Sem prazo: o link vale até ser usado (acesso vitalício à compra).
+        expires_at: null,
         created_at: new Date(agora).toISOString(),
       })),
       'order_id,product_id',
@@ -214,46 +215,25 @@ async function createTokensForOrder(order, items) {
 // do usado ou expirado. O uso único continua valendo por link: o token vazado
 // em log segue queimado, porque a linha passa a ter OUTRO token.
 //
-// O teto por item é o que impede o par order_code + e-mail de virar link
-// permanente de distribuição. Conta o MAIOR entre `download_tokens.download_count`
-// (somado pelo handlers/download.js a cada entrega e nunca zerado) e as linhas
-// de `download_logs`. Antes contava só os logs, que são best-effort e somem
-// depois de 12 meses (purge_old_logs): o teto virava "5 a cada 12 meses" (B34).
+// SEM TETO de downloads por item: a compra dá acesso vitalício, e quem comprou
+// pode gerar link novo quantas vezes precisar (decisão da dona da loja,
+// 28/12/2026). O que segura o abuso é o resto: link de uso único, prova de
+// posse do pedido, rate limit e o estorno, que derruba o acesso.
+// `download_count` e `download_logs` continuam sendo gravados: são a prova
+// de download usada na devolução.
 // ════════════════════════════════════════════════════════════════════
-const MAX_DOWNLOADS_PER_ITEM = 5;
-const TOKEN_TTL_MS = 72 * 60 * 60 * 1000;
+// O link não tem prazo (`expires_at` nulo): a compra dá acesso vitalício.
+// `isTokenSpent` ainda olha a data por causa das linhas antigas e do estorno,
+// que marca o token como usado e vencido (handlers/webhook.js).
 
 function isTokenSpent(row, now) {
   if (row.used === true) return true;
   return Boolean(row.expires_at) && new Date(row.expires_at).getTime() < now;
 }
 
-async function countDownloadsByProduct(orderInternalId, tokenRows = []) {
-  const logs = await listTableRows('download_logs', {
-    select: 'product_id',
-    filters: [{ column: 'order_id', value: orderInternalId }],
-  });
-  const counts = new Map();
-  for (const entry of logs || []) {
-    const key = String(entry.product_id);
-    counts.set(key, (counts.get(key) || 0) + 1);
-  }
-  for (const row of tokenRows) {
-    const key = String(row.product_id);
-    counts.set(key, Math.max(counts.get(key) || 0, Number(row.download_count) || 0));
-  }
-  return counts;
-}
-
 async function reissueSpentTokens(order, rows) {
   const now = Date.now();
-  const spent = rows.filter((row) => isTokenSpent(row, now));
-  if (!spent.length) return rows;
-
-  const downloads = await countDownloadsByProduct(order.id, rows);
-  const reissuable = spent.filter(
-    (row) => (downloads.get(String(row.product_id)) || 0) < MAX_DOWNLOADS_PER_ITEM,
-  );
+  const reissuable = rows.filter((row) => isTokenSpent(row, now));
   if (!reissuable.length) return rows;
 
   // Condicionado no token ANTIGO: dois "Atualizar" simultâneos não geram dois
@@ -271,7 +251,7 @@ async function reissueSpentTokens(order, rows) {
           token: crypto.randomBytes(32).toString('hex'),
           used: false,
           used_at: null,
-          expires_at: new Date(now + TOKEN_TTL_MS).toISOString(),
+          expires_at: null,
         },
       ),
     ),
@@ -280,8 +260,7 @@ async function reissueSpentTokens(order, rows) {
   return loadDownloadTokens(order.id);
 }
 
-// `available: false` só sobra quando o item bateu no teto de downloads (ou a
-// reemissão falhou): a tela troca o "Baixar" por um aviso em vez de oferecer
+// `available: false` só sobra quando a reemissão do link falhou: a tela troca o "Baixar" por um aviso em vez de oferecer
 // um link que vai dar 401.
 function mapTokenRows(rows) {
   const now = Date.now();

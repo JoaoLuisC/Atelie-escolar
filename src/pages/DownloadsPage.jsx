@@ -782,7 +782,7 @@ export function DownloadsPage() {
                             </p>
                           </div>
                           {/* `available === false` = o servidor não reemitiu o link
-                            (teto de downloads do item). Um "Baixar" aqui daria 401. */}
+                            (a reemissão falhou). Um "Baixar" aqui daria 401. */}
                           {item.available === false ? (
                             <span className="text-xs font-semibold text-slate-500">
                               Limite de downloads atingido — fale conosco
@@ -801,9 +801,10 @@ export function DownloadsPage() {
                       ))}
                     </ul>
                     <p className="mt-2 text-xs text-slate-500">
-                      Cada link é de uso único e expira por segurança. Se um download não abrir ou o
-                      link já tiver sido usado, clique em <strong>Atualizar</strong> acima para
-                      gerar novos links — ou nos chame por e-mail.
+                      Seu acesso é vitalício: os links não vencem. Cada link é de uso único; se um
+                      download não abrir ou o link já tiver sido usado, clique em{' '}
+                      <strong>Atualizar</strong> acima para gerar novos links — ou nos chame por
+                      e-mail.
                     </p>
                   </>
                 )}
