@@ -567,12 +567,14 @@ export function Shell({ children, storeContent: previewContent = null }) {
                 ) : (
                   <BrandLogo size={44} />
                 )}
+                {/* O mesmo nome da barra do topo, na mesma letra e quebra de linha. */}
                 <EditableText
-                  path="footer.title"
-                  value={footer.title}
-                  className="font-display text-sm font-semibold uppercase tracking-wider text-white"
+                  path="navigation.title"
+                  value={navigation.title}
+                  className={`min-w-0 font-rounded text-base font-extrabold leading-[1.12] text-white lg:text-lg ${brandReady ? '' : 'invisible'}`}
                 >
-                  {footer.title}
+                  {brandFirstLine ? <>{brandFirstLine} </> : null}
+                  <span className={brandFirstLine ? 'block' : undefined}>{brandSecondLine}</span>
                 </EditableText>
               </Link>
               <EditableText

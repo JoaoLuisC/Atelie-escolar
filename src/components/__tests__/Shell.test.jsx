@@ -1,5 +1,5 @@
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { Shell } from '../Shell';
@@ -60,7 +60,9 @@ describe('Shell · menu mobile (LOJA-28)', () => {
       },
     });
     renderShell();
-    expect(await screen.findByText('Minha loja')).toBeInTheDocument();
+    // O nome aparece duas vezes: na barra do topo e, igual, no rodapé.
+    expect(await screen.findAllByText('Minha loja')).toHaveLength(2);
+    expect(screen.getByRole('contentinfo')).not.toHaveTextContent('Minha marca');
     expect(screen.getByText('Materiais da minha loja')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Facebook' })).toHaveAttribute(
       'href',
@@ -196,7 +198,7 @@ describe('Shell · logo, rodapé e prévia', () => {
     // A logo redonda fica à esquerda do nome (decorativa: o nome já está escrito).
     const logo = nav.querySelector('img');
     expect(logo).toHaveAttribute('src', '/logo-loja.webp');
-    expect(logo.compareDocumentPosition(screen.getByText('Profa. Márcia'))).toBe(
+    expect(logo.compareDocumentPosition(within(nav).getByText('Profa. Márcia'))).toBe(
       Node.DOCUMENT_POSITION_FOLLOWING,
     );
   });

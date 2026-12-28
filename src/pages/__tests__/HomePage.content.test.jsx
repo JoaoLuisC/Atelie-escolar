@@ -86,7 +86,7 @@ describe('HomePage · conteúdo configurável', () => {
     expect(screen.queryByText(/Carla M\./)).toBeNull();
     // O rodapé (Shell) tem o próprio botão do Instagram, com o @ da conta; o
     // que some é o botão da seção. Sobra um só.
-    expect(screen.getAllByText('@profamarciarcardoso')).toHaveLength(1);
+    expect(screen.getAllByText('@prof.marciacardoso')).toHaveLength(1);
   });
 });
 
