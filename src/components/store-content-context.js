@@ -7,6 +7,13 @@ import { DEFAULT_HOME_CONTENT } from '../constants/home-content';
  */
 export const StoreContentContext = createContext(DEFAULT_HOME_CONTENT);
 
+/** Falso só enquanto a configuração salva ainda não chegou (primeira visita). */
+export const StoreContentReadyContext = createContext(true);
+
 export function useStoreContent() {
   return useContext(StoreContentContext);
+}
+
+export function useStoreContentReady() {
+  return useContext(StoreContentReadyContext);
 }

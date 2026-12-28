@@ -1,9 +1,8 @@
 import PropTypes from 'prop-types';
 
-// A logo redonda da loja (public/logo-loja.webp). A coruja roxa continua só nos
-// ícones da aba, do celular e da barra de tarefas (public/favicon-*.png,
-// apple-touch-icon.png e icon-192/512.png, ligados no index.html e no
-// site.webmanifest). Decorativa: o nome da loja vem escrito ao lado.
+// A logo redonda da loja (public/logo-loja.webp). Os ícones da aba, do celular
+// e da barra de tarefas (public/favicon-*.png, apple-touch-icon.png e
+// icon-192/512.png) saem da mesma arte. Decorativa: o nome vem escrito ao lado.
 export function StoreLogo({ size }) {
   return (
     <img

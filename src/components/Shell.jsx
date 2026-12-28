@@ -1,7 +1,7 @@
 import { useContext, useEffect, useRef, useState } from 'react';
 import PropTypes from 'prop-types';
 import { StoreLogo } from './StoreLogo';
-import { StoreContentContext } from './store-content-context';
+import { StoreContentContext, StoreContentReadyContext } from './store-content-context';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { CartContext } from '../providers/CartProvider';
@@ -54,6 +54,12 @@ const footerLinkClass =
   'flex min-h-[44px] items-center text-slate-400 transition hover:text-white sm:inline sm:min-h-0';
 const legalLinkClass =
   'inline-flex min-h-[44px] items-center px-2 transition hover:text-white sm:min-h-0 sm:px-0';
+
+/** "@perfil" a partir do link do Instagram; vazio quando não dá para ler. */
+function instagramHandleFromUrl(url) {
+  const match = /instagram\.com\/([A-Za-z0-9._]+)/i.exec(String(url || ''));
+  return match ? `@${match[1]}` : '';
+}
 
 // ── Contatos e redes do rodapé (LOJA-13) ─────────────────────────────
 // Facebook e Pinterest apontavam para a página inicial genérica de cada rede,
@@ -207,8 +213,8 @@ export function Shell({ children, storeContent: previewContent = null }) {
   const brandSecondLine = brandFirstLine ? brandWords.slice(1).join(' ') : brandName;
   const brandReady = Boolean(previewContent) || settingsReady;
   const contactEmail = footer.contactEmail || CONTACT_EMAIL;
+  const instagramHandle = instagramHandleFromUrl(footer.instagramUrl);
   const socialLinks = [
-    { label: 'Instagram', icon: 'instagram', href: footer.instagramUrl },
     { label: 'Facebook', icon: 'facebook', href: footer.facebookUrl },
     { label: 'Pinterest', icon: 'pinterest', href: footer.pinterestUrl },
   ].filter((social) => social.href);
@@ -293,7 +299,7 @@ export function Shell({ children, storeContent: previewContent = null }) {
         ref={navRef}
         className={`pointer-events-none sticky top-0 z-30 px-3 lg:px-6 ${navSize.top}`}
       >
-        <div className="pointer-events-auto mx-auto max-w-6xl overflow-hidden rounded-2xl bg-white shadow-[0_12px_28px_-14px_rgba(70,33,122,0.5)] lg:rounded-3xl">
+        <div className="pointer-events-auto mx-auto max-w-6xl overflow-hidden rounded-2xl bg-white/80 shadow-[0_12px_28px_-14px_rgba(70,33,122,0.5)] backdrop-blur-md lg:rounded-3xl">
           <div
             className={`flex items-center justify-between gap-2 pl-2 pr-1.5 lg:gap-3 lg:pl-2.5 lg:pr-4 ${navSize.bar}`}
           >
@@ -440,7 +446,7 @@ export function Shell({ children, storeContent: previewContent = null }) {
           </div>
 
           {mobileMenuOpen ? (
-            <div id="menu-mobile" className="border-t border-slate-200 bg-white lg:hidden">
+            <div id="menu-mobile" className="border-t border-slate-200/70 lg:hidden">
               <ul className="flex flex-col gap-1 px-4 py-3">
                 <li>
                   <NavLink
@@ -542,13 +548,17 @@ export function Shell({ children, storeContent: previewContent = null }) {
       </nav>
 
       <main id="conteudo" tabIndex={-1} className="flex-1 focus:outline-none">
-        <StoreContentContext.Provider value={storeContent}>{children}</StoreContentContext.Provider>
+        <StoreContentContext.Provider value={storeContent}>
+          <StoreContentReadyContext.Provider value={brandReady}>
+            {children}
+          </StoreContentReadyContext.Provider>
+        </StoreContentContext.Provider>
       </main>
 
       <footer id="contato" className="border-t border-slate-800 bg-slate-950 text-slate-300">
-        <div className="mx-auto max-w-6xl px-4 py-14 lg:px-6">
-          <div className="grid gap-10 md:grid-cols-4">
-            <div className="md:col-span-2 md:pr-8">
+        <div className="mx-auto max-w-6xl px-4 pb-6 pt-7 sm:py-9 lg:px-6">
+          <div className="grid grid-cols-2 gap-x-6 gap-y-5 md:grid-cols-4 md:gap-8">
+            <div className="col-span-2 md:pr-8">
               <Link to={ROUTES.home} className="inline-flex min-h-[44px] items-center gap-2.5">
                 {footerLogoUrl ? (
                   <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-white">
@@ -569,12 +579,12 @@ export function Shell({ children, storeContent: previewContent = null }) {
                 path="footer.description"
                 value={footer.description}
                 as="p"
-                className="mt-4 max-w-md text-sm leading-relaxed text-slate-400"
+                className="mt-2 max-w-md text-[13px] leading-relaxed text-slate-400 sm:mt-3 sm:text-sm"
               >
                 {footer.description}
               </EditableText>
               {socialLinks.length ? (
-                <div className="mt-5 flex gap-2">
+                <div className="mt-3 flex gap-2">
                   {socialLinks.map((social) => (
                     <a
                       key={social.label}
@@ -591,7 +601,7 @@ export function Shell({ children, storeContent: previewContent = null }) {
               ) : null}
             </div>
 
-            <div>
+            <div className="col-span-2 md:col-span-1">
               <EditableText
                 path="footer.navigationTitle"
                 value={footer.navigationTitle}
@@ -600,7 +610,7 @@ export function Shell({ children, storeContent: previewContent = null }) {
               >
                 {footer.navigationTitle}
               </EditableText>
-              <ul className="mt-2 grid grid-cols-2 gap-x-4 text-sm sm:mt-4 sm:block sm:space-y-2.5">
+              <ul className="mt-1 grid grid-cols-2 gap-x-4 text-sm sm:mt-3 sm:block sm:space-y-2">
                 <li>
                   <Link to={ROUTES.home} className={footerLinkClass}>
                     Início
@@ -630,7 +640,7 @@ export function Shell({ children, storeContent: previewContent = null }) {
               </ul>
             </div>
 
-            <div>
+            <div className="col-span-2 md:col-span-1">
               <EditableText
                 path="footer.contactTitle"
                 value={footer.contactTitle}
@@ -639,7 +649,21 @@ export function Shell({ children, storeContent: previewContent = null }) {
               >
                 {footer.contactTitle}
               </EditableText>
-              <ul className="mt-2 text-sm sm:mt-4 sm:space-y-2.5">
+              <ul className="mt-2 flex flex-wrap items-center gap-x-5 text-sm sm:mt-3 sm:block sm:space-y-2">
+                {footer.instagramUrl ? (
+                  <li className="sm:mb-3">
+                    <a
+                      href={footer.instagramUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label={`Instagram ${instagramHandle}`.trim()}
+                      className="inline-flex min-h-[44px] max-w-full items-center gap-2 rounded-full bg-gradient-to-r from-[#f9ce34] via-[#ee2a7b] to-[#6228d7] px-4 text-sm font-semibold text-white shadow-[0_6px_16px_-8px_rgba(238,42,123,0.9)] transition hover:brightness-110"
+                    >
+                      <i className="bi bi-instagram text-lg" aria-hidden="true" />
+                      <span className="min-w-0 truncate">{instagramHandle || 'Instagram'}</span>
+                    </a>
+                  </li>
+                ) : null}
                 <li>
                   <a
                     href={`mailto:${contactEmail}`}
@@ -669,7 +693,7 @@ export function Shell({ children, storeContent: previewContent = null }) {
 
           {/* LOJA-36: slate-500 sobre slate-950 dava ~4,2:1 em texto de 12 px
               (abaixo dos 4,5:1 do WCAG AA); slate-400 passa com folga. */}
-          <div className="mt-10 flex flex-col items-center justify-between gap-3 border-t border-slate-800 pt-6 text-xs text-slate-400 sm:flex-row">
+          <div className="mt-5 flex flex-col items-center justify-between gap-1 border-t border-slate-800 pt-4 text-xs text-slate-400 sm:mt-7 sm:flex-row sm:gap-3 sm:pt-5">
             <div className="text-center sm:text-left">
               <EditableText path="footer.copyright" value={footer.copyright} as="p">
                 {footer.copyright}

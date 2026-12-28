@@ -1304,7 +1304,11 @@ export function HomeContentEditor({ onDirtyChange }) {
               />
             </div>
             {[
-              ['Instagram', 'instagramUrl', errors.footerInstagram],
+              [
+                'Instagram (link do perfil — vira o botão do rodapé)',
+                'instagramUrl',
+                errors.footerInstagram,
+              ],
               ['Facebook', 'facebookUrl', errors.footerFacebook],
               ['Pinterest', 'pinterestUrl', errors.footerPinterest],
               ['Link do WhatsApp', 'whatsappUrl', errors.footerWhatsapp],
