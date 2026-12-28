@@ -198,8 +198,8 @@ function useHeroTrail(sectionRef, textRef, illustrationRef, signature) {
         next = {
           x1: Math.round(from.right - base.left + 8),
           y1: Math.round(from.top - base.top + from.height / 2),
-          x2: Math.round(to.left - base.left + to.width * 0.1),
-          y2: Math.round(to.top - base.top + to.height * 0.5),
+          x2: Math.round(to.left - base.left + to.width * 0.14),
+          y2: Math.round(to.top - base.top + to.height * 0.66),
         };
       }
       setTrail((previous) => (JSON.stringify(previous) === JSON.stringify(next) ? previous : next));
@@ -218,18 +218,27 @@ function useHeroTrail(sectionRef, textRef, illustrationRef, signature) {
   return trail;
 }
 
-/** Curva da trilha: sai reta do botão, dá uma voltinha e sobe até a ilustração. */
+/**
+ * Curva da trilha: desce um pouco ao sair do botão, dá uma voltinha, sobe numa
+ * onda e desce de novo até a ilustração — nunca em linha reta.
+ */
 function trailPath({ x1, y1, x2, y2 }) {
   const dx = x2 - x1;
-  const r = Math.round(Math.min(18, dx / 9));
-  const cx = Math.round(x1 + dx * 0.42);
-  const cy = y1 + 4;
+  const wave = Math.max(14, Math.min(30, dx * 0.07));
+  const r = Math.round(Math.min(17, dx / 9));
+  const cx = Math.round(x1 + dx * 0.34);
+  const cy = Math.round(y1 + wave * 0.35);
+  const at = (t) => Math.round(x1 + dx * t);
   return [
     `M${x1} ${y1}`,
-    `C${Math.round(x1 + dx * 0.16)} ${y1} ${Math.round(cx - r * 1.6)} ${cy + r} ${cx} ${cy + r}`,
+    // desce ao sair do botão e chega por baixo na voltinha
+    `C${at(0.08)} ${Math.round(y1 + wave * 0.9)} ${Math.round(cx - r * 2.2)} ${Math.round(cy + r + wave * 0.5)} ${cx} ${cy + r}`,
     `A${r} ${r} 0 1 0 ${cx} ${cy - r}`,
     `A${r} ${r} 0 1 0 ${cx} ${cy + r}`,
-    `C${Math.round(cx + r * 2.6)} ${cy + r} ${Math.round(x2 - dx * 0.24)} ${Math.round(y2 + (y1 - y2) * 0.15)} ${x2} ${y2}`,
+    // sobe numa onda…
+    `C${Math.round(cx + r * 2.4)} ${cy + r} ${at(0.56)} ${Math.round(y1 - wave * 1.5)} ${at(0.68)} ${Math.round(y1 - wave * 1.1)}`,
+    // …e desce de novo até a ilustração
+    `S${at(0.88)} ${Math.round(y2 + wave * 1.1)} ${x2} ${y2}`,
   ].join('');
 }
 
@@ -731,10 +740,10 @@ function HeroBlock({ hero, prefersReducedMotion, underNav = false }) {
           <img
             ref={illustrationRef}
             aria-hidden="true"
-            src="/enfeites/material-escolar.webp"
+            src="/enfeites/livros-e-lapis.webp"
             alt=""
-            width="600"
-            height="560"
+            width="640"
+            height="640"
             decoding="async"
             className="pointer-events-none absolute bottom-3 right-3 hidden h-auto w-[230px] lg:block xl:right-4 xl:w-[280px]"
           />

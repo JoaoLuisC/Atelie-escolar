@@ -149,7 +149,7 @@ describe('HomePage · banner com foto, degradê e enfeites', () => {
     // A única imagem é a ilustração de material escolar, decorativa.
     const images = hero.querySelectorAll('img');
     expect(images).toHaveLength(1);
-    expect(images[0]).toHaveAttribute('src', '/enfeites/material-escolar.webp');
+    expect(images[0]).toHaveAttribute('src', '/enfeites/livros-e-lapis.webp');
     expect(images[0]).toHaveAttribute('alt', '');
     expect(hero).not.toHaveTextContent('⭐');
   });
