@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { ScrollToTop } from './components/ScrollToTop';
@@ -63,7 +63,30 @@ function RouteFallback() {
   );
 }
 
+// As três páginas da loja por onde quase toda visita passa. Depois que a
+// primeira tela está pronta e o navegador fica ocioso, os arquivos delas já são
+// baixados: o clique seguinte abre a página sem esperar o download.
+function preloadStorePages() {
+  import('./pages/HomePage');
+  import('./pages/ProductsPage');
+  import('./pages/ProductDetailsPage');
+}
+
+function usePreloadStorePages() {
+  useEffect(() => {
+    // Quem pediu economia de dados não recebe download adiantado.
+    if (globalThis.navigator?.connection?.saveData) return undefined;
+    if (typeof globalThis.requestIdleCallback === 'function') {
+      const id = globalThis.requestIdleCallback(preloadStorePages, { timeout: 4000 });
+      return () => globalThis.cancelIdleCallback?.(id);
+    }
+    const timer = globalThis.setTimeout(preloadStorePages, 2500);
+    return () => globalThis.clearTimeout(timer);
+  }, []);
+}
+
 export default function App() {
+  usePreloadStorePages();
   return (
     <>
       {/* LOJA-08/09: topo na troca de rota e rolagem até #âncora. */}

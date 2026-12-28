@@ -1,5 +1,7 @@
 import PropTypes from 'prop-types';
+import { productImageProps } from '../utils/optimized-image';
 import { Link } from 'react-router-dom';
+import { prefetchProduct } from '../services/products';
 import { formatPrice } from '../utils/currency';
 
 const BADGES = {
@@ -53,7 +55,11 @@ function ProductCard({ onAddToCart, product }) {
     Number(product.originalPrice) > 0 && Number(product.originalPrice) > Number(product.price);
 
   return (
-    <article className="group flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-brand-soft transition duration-300 hover:shadow-brand sm:rounded-2xl sm:hover:-translate-y-1">
+    <article
+      // Ao encostar no card já busca o produto: a página abre com ele pronto.
+      onPointerEnter={() => prefetchProduct(product.slug || product.id)}
+      className="group flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-brand-soft transition duration-300 hover:shadow-brand sm:rounded-2xl sm:hover:-translate-y-1"
+    >
       <Link
         to={productHref}
         // O nome logo abaixo já é link para o mesmo lugar: a foto sai da ordem
@@ -68,7 +74,7 @@ function ProductCard({ onAddToCart, product }) {
       >
         {product.image ? (
           <img
-            src={product.image}
+            {...productImageProps(product.image, 384, 828)}
             alt=""
             loading="lazy"
             decoding="async"

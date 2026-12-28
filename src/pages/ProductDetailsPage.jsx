@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { productImageProps } from '../utils/optimized-image';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { CrossSellSection } from '../components/CrossSellSection';
 import { ProductBenefits } from '../components/ProductBenefits';
@@ -262,7 +263,8 @@ export function ProductDetailsPage() {
                   </div>
                 ) : activeMedia.type === 'image' ? (
                   <img
-                    src={activeMedia.url}
+                    key={activeMedia.url}
+                    {...productImageProps(activeMedia.url, 828, 1200)}
                     alt={product.name}
                     className="h-full w-full object-contain"
                   />
@@ -315,7 +317,7 @@ export function ProductDetailsPage() {
                       >
                         {m.type === 'image' ? (
                           <img
-                            src={m.url}
+                            {...productImageProps(m.url, 96, 256)}
                             alt=""
                             loading="lazy"
                             decoding="async"

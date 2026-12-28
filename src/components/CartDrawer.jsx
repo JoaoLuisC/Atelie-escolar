@@ -1,4 +1,5 @@
 import PropTypes from 'prop-types';
+import { productImageProps } from '../utils/optimized-image';
 import { useContext, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { CartContext } from '../providers/CartProvider';
@@ -190,7 +191,7 @@ export function CartDrawer({ isOpen, onClose, onCheckout }) {
                   <div className="h-16 w-16 shrink-0 overflow-hidden rounded-lg bg-slate-100">
                     {item.image ? (
                       <img
-                        src={item.image}
+                        {...productImageProps(item.image, 96, 256)}
                         alt={item.name}
                         loading="lazy"
                         decoding="async"

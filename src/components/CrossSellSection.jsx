@@ -1,4 +1,5 @@
 import PropTypes from 'prop-types';
+import { productImageProps } from '../utils/optimized-image';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { fetchCrossSellSuggestions } from '../services/products';
@@ -93,7 +94,7 @@ export function CrossSellSection({ productId }) {
               >
                 {item.image ? (
                   <img
-                    src={item.image}
+                    {...productImageProps(item.image, 256, 640)}
                     alt={item.name}
                     loading="lazy"
                     decoding="async"

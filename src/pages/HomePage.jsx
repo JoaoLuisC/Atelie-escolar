@@ -19,6 +19,8 @@ import { EditableText } from '../components/EditableText';
 import { useEditContext } from '../components/edit-context';
 import { SCHOOL_DOODLES, SchoolPattern } from '../components/SchoolDoodles';
 import { useHeroTextHoles } from '../hooks/useHeroTextHoles';
+import { productImageProps } from '../utils/optimized-image';
+import { prefetchProduct } from '../services/products';
 
 // LOJA-13: o JSON-LD apontava para `profamarciarcardoso.com.br`, domínio que
 // não resolve DNS. A origem agora é a do próprio site no ar (a mesma que o
@@ -363,7 +365,7 @@ function Marquee({ items, dark = false, reverse = false }) {
   return (
     <div
       aria-hidden="true"
-      className={`overflow-hidden border-y py-3 ${
+      className={`overflow-hidden border-y py-2 ${
         dark
           ? 'border-slate-700 bg-slate-900 text-white'
           : 'border-brand-100 bg-brand-50 text-brand-700'
@@ -835,10 +837,16 @@ BlockFrame.propTypes = {
   children: PropTypes.node,
 };
 
-function ProductCard({ product }) {
+function ProductCard({ product, eager = false }) {
+  const identifier = product.slug || product.id;
+  // Ao encostar no card já busca o produto: a página abre com ele pronto.
+  const warm = () => prefetchProduct(identifier);
   return (
     <Link
-      to={`/produtos/${product.slug || product.id}`}
+      to={`/produtos/${identifier}`}
+      onPointerEnter={warm}
+      onTouchStart={warm}
+      onFocus={warm}
       className="group flex w-[42vw] max-w-[238px] shrink-0 snap-start flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-brand-soft transition duration-300 hover:shadow-brand sm:w-[238px] sm:hover:-translate-y-1"
     >
       {/* Imagem INTEIRA (object-contain): a foto que a professora sobe não é
@@ -846,9 +854,11 @@ function ProductCard({ product }) {
       <div className="aspect-square overflow-hidden bg-slate-50 p-2">
         {product.image ? (
           <img
-            src={product.image}
+            {...productImageProps(product.image, 256, 640)}
             alt={product.name}
-            loading="lazy"
+            width="238"
+            height="238"
+            loading={eager ? 'eager' : 'lazy'}
             decoding="async"
             className="h-full w-full object-contain transition group-hover:scale-105"
           />
@@ -869,6 +879,8 @@ function ProductCard({ product }) {
 }
 
 ProductCard.propTypes = {
+  // Primeira fileira da vitrine: a foto carrega sem esperar a rolagem.
+  eager: PropTypes.bool,
   product: PropTypes.shape({
     id: PropTypes.oneOfType([PropTypes.string, PropTypes.number]).isRequired,
     slug: PropTypes.string,
@@ -979,21 +991,21 @@ export function HomePage({ previewContent = null, embedded = false }) {
   function renderCatalog() {
     const catalog = effective.catalog;
     return (
-      <section key="catalog" className="mx-auto max-w-6xl px-4 py-10 sm:py-16 lg:px-6">
-        <div className="mb-6 flex flex-col items-start justify-between gap-3 sm:mb-8 sm:flex-row sm:items-end">
+      <section key="catalog" className="mx-auto max-w-6xl px-4 pb-10 pt-5 sm:pb-12 sm:pt-6 lg:px-6">
+        <div className="mb-3 flex flex-col items-start justify-between gap-2 sm:mb-4 sm:flex-row sm:items-end">
           <div>
             {catalog.eyebrow || editing ? (
               <EditableText
                 path="catalog.eyebrow"
                 value={catalog.eyebrow}
                 as="p"
-                className="mb-2 text-xs font-bold uppercase tracking-widest text-brand-600"
+                className="mb-0.5 text-[11px] font-bold uppercase tracking-widest text-brand-600"
               >
                 {catalog.eyebrow}
               </EditableText>
             ) : null}
             {catalog.title || editing ? (
-              <h2 className="max-w-xl font-display text-2xl font-bold text-slate-900 sm:text-4xl">
+              <h2 className="max-w-2xl font-display text-xl font-bold text-slate-900 sm:text-2xl">
                 <EditableText path="catalog.title" value={catalog.title}>
                   <HighlightedText value={catalog.title} single />
                 </EditableText>
@@ -1003,7 +1015,7 @@ export function HomePage({ previewContent = null, embedded = false }) {
           {catalog.ctaLabel ? (
             <Link
               to={ROUTES.produtos}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-700"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-700 sm:min-h-[40px]"
             >
               <EditableText path="catalog.ctaLabel" value={catalog.ctaLabel}>
                 {catalog.ctaLabel}
@@ -1039,10 +1051,10 @@ export function HomePage({ previewContent = null, embedded = false }) {
         ) : null}
 
         {hasHomeSections ? (
-          <div className="space-y-8 sm:space-y-10">
-            {visibleSections.map((section) => (
+          <div className="space-y-6 sm:space-y-8">
+            {visibleSections.map((section, sectionIndex) => (
               <div key={section.key}>
-                <div className="mb-2 flex items-center justify-between gap-2 sm:mb-4">
+                <div className="mb-1 flex items-center justify-between gap-2 sm:mb-2">
                   <h3 className="font-display text-lg font-bold text-slate-800 sm:text-xl">
                     {section.title}
                   </h3>
@@ -1070,8 +1082,13 @@ export function HomePage({ previewContent = null, embedded = false }) {
                     }}
                     className="no-scrollbar -mx-4 flex snap-x snap-proximity scroll-px-4 gap-3 overflow-x-auto scroll-smooth px-4 pb-2 sm:mx-0 sm:scroll-px-0 sm:gap-4 sm:px-0"
                   >
-                    {(section.products || []).map((product) => (
-                      <ProductCard key={product.id} product={product} />
+                    {(section.products || []).map((product, productIndex) => (
+                      <ProductCard
+                        key={product.id}
+                        product={product}
+                        // A primeira fileira aparece sem rolar: carrega já.
+                        eager={sectionIndex === 0 && productIndex < 5}
+                      />
                     ))}
                   </div>
 
@@ -1101,22 +1118,22 @@ export function HomePage({ previewContent = null, embedded = false }) {
       <section
         key="howItWorks"
         id="como-funciona"
-        className="scroll-mt-20 bg-slate-50 py-10 sm:scroll-mt-28 sm:py-16"
+        className="scroll-mt-20 bg-slate-50 py-6 sm:py-7 lg:scroll-mt-24"
       >
         <div className="mx-auto max-w-6xl px-4 lg:px-6">
-          <div className="mb-6 text-center sm:mb-10">
+          <div className="mb-3 text-center sm:mb-4">
             {how.eyebrow || editing ? (
               <EditableText
                 path="howItWorks.eyebrow"
                 value={how.eyebrow}
                 as="p"
-                className="mb-2 text-xs font-bold uppercase tracking-widest text-brand-600"
+                className="mb-1 text-[11px] font-bold uppercase tracking-widest text-brand-600"
               >
                 {how.eyebrow}
               </EditableText>
             ) : null}
             {how.title || editing ? (
-              <h2 className="mx-auto max-w-2xl font-display text-2xl font-bold text-slate-900 sm:text-4xl">
+              <h2 className="mx-auto max-w-2xl font-display text-xl font-bold text-slate-900 sm:text-2xl">
                 <EditableText path="howItWorks.title" value={how.title}>
                   <HighlightedText value={how.title} single />
                 </EditableText>
@@ -1127,7 +1144,7 @@ export function HomePage({ previewContent = null, embedded = false }) {
                 path="howItWorks.subtitle"
                 value={how.subtitle}
                 as="p"
-                className="mt-3 text-sm text-slate-500"
+                className="mt-1 text-sm text-slate-500"
               >
                 {how.subtitle}
               </EditableText>
@@ -1135,39 +1152,41 @@ export function HomePage({ previewContent = null, embedded = false }) {
           </div>
 
           {steps.length ? (
-            <ol className="grid grid-cols-2 gap-3 sm:gap-6 lg:grid-cols-4">
+            <ol className="grid grid-cols-2 gap-2.5 sm:gap-3.5 lg:grid-cols-4">
               {steps.map((step, index) => {
                 const style = STEP_STYLES[index % STEP_STYLES.length];
                 return (
                   <li
                     key={index}
-                    className="relative rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm transition hover:shadow-md sm:p-5 sm:hover:-translate-y-1"
+                    className="relative rounded-xl border border-slate-200 bg-white p-3 shadow-sm transition hover:shadow-md sm:p-3.5 sm:hover:-translate-y-1"
                   >
                     <span
                       aria-hidden="true"
-                      className="pointer-events-none absolute right-3 top-2 font-display text-4xl font-extrabold text-slate-100 sm:text-5xl"
+                      className="pointer-events-none absolute right-3 top-1.5 font-display text-3xl font-extrabold text-slate-100"
                     >
                       {String(index + 1).padStart(2, '0')}
                     </span>
-                    <div
-                      className={`relative inline-flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br text-lg text-white shadow-brand sm:h-12 sm:w-12 sm:text-xl ${style.accent}`}
-                    >
-                      <i className={`bi bi-${style.icon}`} />
+                    <div className="relative flex items-center gap-2 pr-7">
+                      <div
+                        className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br text-base text-white shadow-brand sm:h-9 sm:w-9 ${style.accent}`}
+                      >
+                        <i className={`bi bi-${style.icon}`} />
+                      </div>
+                      {/* LOJA-31: h3 logo abaixo do h2 da seção (era h5, pulando níveis). */}
+                      <EditableText
+                        path={`howItWorks.steps.${index}.title`}
+                        value={step.title}
+                        as="h3"
+                        className="font-heading text-sm font-bold text-slate-900 sm:text-base"
+                      >
+                        {step.title}
+                      </EditableText>
                     </div>
-                    {/* LOJA-31: h3 logo abaixo do h2 da seção (era h5, pulando níveis). */}
-                    <EditableText
-                      path={`howItWorks.steps.${index}.title`}
-                      value={step.title}
-                      as="h3"
-                      className="relative mt-3 font-heading text-base font-bold text-slate-900 sm:text-lg"
-                    >
-                      {step.title}
-                    </EditableText>
                     <EditableText
                       path={`howItWorks.steps.${index}.text`}
                       value={step.text}
                       as="p"
-                      className="relative mt-1 text-[13px] leading-snug text-slate-600 sm:text-sm sm:leading-normal"
+                      className="relative mt-1.5 text-[13px] leading-snug text-slate-600"
                     >
                       {step.text}
                     </EditableText>
@@ -1178,9 +1197,9 @@ export function HomePage({ previewContent = null, embedded = false }) {
           ) : null}
 
           {how.infoTitle || how.infoText ? (
-            <div className="mx-auto mt-6 max-w-2xl rounded-2xl border border-brand-200 bg-brand-50/60 p-4 sm:mt-10">
+            <div className="mx-auto mt-3 max-w-2xl rounded-xl border border-brand-200 bg-brand-50/60 px-3 py-2.5 sm:mt-4">
               <div className="flex items-start gap-3">
-                <i className="bi bi-info-circle-fill text-2xl text-brand-600" />
+                <i className="bi bi-info-circle-fill text-xl text-brand-600" />
                 <div>
                   {how.infoTitle || editing ? (
                     <EditableText

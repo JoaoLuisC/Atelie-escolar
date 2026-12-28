@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { useLocation, useNavigationType } from 'react-router-dom';
 
 // ════════════════════════════════════════════════════════════════════
@@ -13,7 +13,11 @@ import { useLocation, useNavigationType } from 'react-router-dom';
 //     com /privacidade#cookies aberto pela URL.
 //
 // Regras:
-//   • com #âncora → espera o elemento aparecer (a rota é lazy) e rola até ele;
+//   • com #âncora → espera o elemento aparecer (a rota é lazy) e rola até ele.
+//     Na MESMA página a rolagem é animada; vindo de OUTRA página ela é direta
+//     (animar ali fazia a tela nova inteira passar correndo antes de parar) e é
+//     conferida de novo enquanto a página termina de montar — a vitrine e os
+//     textos chegam depois e empurram a seção para baixo;
 //   • navegação nova (PUSH/REPLACE) sem âncora → topo;
 //   • voltar/avançar (POP) sem âncora → não faz nada: o navegador restaura a
 //     posição de onde a pessoa estava, que é o comportamento esperado.
@@ -21,6 +25,13 @@ import { useLocation, useNavigationType } from 'react-router-dom';
 
 const HASH_WAIT_INTERVAL_MS = 100;
 const HASH_WAIT_ATTEMPTS = 30;
+// Depois de chegar na âncora vindo de outra página: de quanto em quanto tempo
+// confere se ela saiu do lugar, por quanto tempo, e a folga tolerada.
+const HASH_SETTLE_INTERVAL_MS = 200;
+const HASH_SETTLE_CHECKS = 12;
+const HASH_SETTLE_TOLERANCE_PX = 6;
+// Qualquer um destes é a pessoa assumindo a rolagem: para de corrigir.
+const USER_SCROLL_EVENTS = ['wheel', 'touchmove', 'keydown', 'pointerdown'];
 
 function prefersReducedMotion() {
   try {
@@ -43,24 +54,68 @@ function findHashTarget(hash) {
 export function ScrollToTop() {
   const { pathname, hash, key } = useLocation();
   const navigationType = useNavigationType();
+  // `null` na primeira tela: abrir o site direto numa âncora conta como vir de fora.
+  const previousPathname = useRef(null);
 
   useEffect(() => {
+    const samePage = previousPathname.current === pathname;
+    previousPathname.current = pathname;
+
     if (hash) {
+      const animated = samePage && !prefersReducedMotion();
       let attempts = 0;
-      const timer = globalThis.setInterval(() => {
-        attempts += 1;
-        const target = findHashTarget(hash);
-        if (target) {
-          globalThis.clearInterval(timer);
-          target.scrollIntoView?.({
-            behavior: prefersReducedMotion() ? 'auto' : 'smooth',
-            block: 'start',
-          });
-        } else if (attempts >= HASH_WAIT_ATTEMPTS) {
-          globalThis.clearInterval(timer);
-        }
-      }, HASH_WAIT_INTERVAL_MS);
-      return () => globalThis.clearInterval(timer);
+      let settleChecks = 0;
+      let restingTop = null;
+      let userTookOver = false;
+      const stopCorrecting = () => {
+        userTookOver = true;
+      };
+      const stopListening = () =>
+        USER_SCROLL_EVENTS.forEach((name) =>
+          globalThis.removeEventListener?.(name, stopCorrecting),
+        );
+      const timer = globalThis.setInterval(
+        () => {
+          const target = findHashTarget(hash);
+          if (restingTop === null) {
+            attempts += 1;
+            if (target) {
+              target.scrollIntoView?.({ behavior: animated ? 'smooth' : 'auto', block: 'start' });
+              // Rolagem animada (mesma página) não é corrigida depois.
+              if (animated) {
+                globalThis.clearInterval(timer);
+                return;
+              }
+              restingTop = Math.round(target.getBoundingClientRect?.().top ?? 0);
+              USER_SCROLL_EVENTS.forEach((name) =>
+                globalThis.addEventListener?.(name, stopCorrecting, { passive: true }),
+              );
+            } else if (attempts >= HASH_WAIT_ATTEMPTS) {
+              globalThis.clearInterval(timer);
+            }
+            return;
+          }
+          // Já chegou: se o conteúdo que carregou depois empurrou a seção,
+          // volta para ela — sem animação, e só enquanto a pessoa não rolou.
+          settleChecks += 1;
+          if (!target || userTookOver || settleChecks > HASH_SETTLE_CHECKS) {
+            globalThis.clearInterval(timer);
+            stopListening();
+            return;
+          }
+          const top = Math.round(target.getBoundingClientRect?.().top ?? restingTop);
+          if (Math.abs(top - restingTop) > HASH_SETTLE_TOLERANCE_PX) {
+            target.scrollIntoView?.({ behavior: 'auto', block: 'start' });
+            restingTop = Math.round(target.getBoundingClientRect?.().top ?? restingTop);
+          }
+        },
+        // O mesmo relógio serve às duas fases; o intervalo é o menor dos dois.
+        Math.min(HASH_WAIT_INTERVAL_MS, HASH_SETTLE_INTERVAL_MS),
+      );
+      return () => {
+        globalThis.clearInterval(timer);
+        stopListening();
+      };
     }
 
     if (navigationType === 'POP') return undefined;
