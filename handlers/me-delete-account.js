@@ -114,12 +114,12 @@ function anonymizeEmail(email, uid) {
 }
 
 function buildConfirmationEmail(confirmUrl) {
-  const subject = 'Confirme a exclusão da sua conta — Ateliê da Escola';
+  const subject = 'Confirme a exclusão da sua conta — Profª Marcia Cardoso';
   const html = `
     <div style="font-family:Arial,Helvetica,sans-serif;max-width:520px;margin:0 auto;color:#1e293b;">
       <h1 style="font-size:20px;color:#0f172a;">Exclusão de conta</h1>
       <p style="font-size:14px;line-height:1.6;">
-        Recebemos um pedido para excluir permanentemente a sua conta no Ateliê da Escola.
+        Recebemos um pedido para excluir permanentemente a sua conta na loja Profª Marcia Cardoso.
         Seus dados pessoais serão removidos (LGPD). Os pedidos já feitos são mantidos de forma
         <strong>anonimizada</strong> apenas para fins fiscais.
       </p>

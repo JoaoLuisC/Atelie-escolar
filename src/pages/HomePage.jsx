@@ -35,7 +35,7 @@ function buildHomeJsonLd(origin, socialProof) {
     {
       '@context': 'https://schema.org',
       '@type': 'Organization',
-      name: 'Profa. Marciar Cardoso · Ateliê da Escola',
+      name: 'Profª Marcia Cardoso',
       url: origin,
       logo: `${origin}/icon-512.png`,
       ...(sameAs.length ? { sameAs } : {}),
@@ -43,7 +43,7 @@ function buildHomeJsonLd(origin, socialProof) {
     {
       '@context': 'https://schema.org',
       '@type': 'WebSite',
-      name: 'Ateliê da Escola',
+      name: 'Profª Marcia Cardoso',
       url: origin,
       potentialAction: {
         '@type': 'SearchAction',

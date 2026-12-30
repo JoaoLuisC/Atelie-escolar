@@ -143,7 +143,7 @@ export function TeachersPage() {
       <div className="mx-auto max-w-6xl">
         <header className="mb-8 flex flex-wrap items-center justify-between gap-4">
           <div>
-            <p className="text-sm font-semibold text-violet-700">Ateliê da Escola</p>
+            <p className="text-sm font-semibold text-violet-700">Profª Marcia Cardoso</p>
             <h1 className="text-3xl font-bold text-slate-900">Área do professor</h1>
             <p className="mt-1 text-slate-600">Gerencie seus materiais e acompanhe suas vendas.</p>
           </div>

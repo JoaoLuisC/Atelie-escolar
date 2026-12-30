@@ -83,13 +83,13 @@ export function PrivacyPage() {
   return (
     <LegalLayout
       title="Política de Privacidade"
-      description="Como o Ateliê da Escola trata seus dados pessoais, em conformidade com a Lei Geral de Proteção de Dados (LGPD)."
+      description="Como a loja Profª Marcia Cardoso trata seus dados pessoais, em conformidade com a Lei Geral de Proteção de Dados (LGPD)."
       pathname="/privacidade"
     >
       <p>
-        Esta política explica quais dados pessoais o Ateliê da Escola coleta, para que os usa, com
-        quem os compartilha, por quanto tempo os guarda e como você exerce seus direitos, nos termos
-        da Lei nº 13.709/2018 (LGPD).
+        Esta política explica quais dados pessoais a loja Profª Marcia Cardoso coleta, para que os
+        usa, com quem os compartilha, por quanto tempo os guarda e como você exerce seus direitos,
+        nos termos da Lei nº 13.709/2018 (LGPD).
       </p>
 
       <h2>1. Quem é o responsável pelos seus dados</h2>
@@ -356,11 +356,11 @@ export function TermsPage() {
   return (
     <LegalLayout
       title="Termos de Uso"
-      description="Termos e condições para comprar e usar os materiais educativos digitais do Ateliê da Escola."
+      description="Termos e condições para comprar e usar os materiais educativos digitais da loja Profª Marcia Cardoso."
       pathname="/termos"
     >
       <h2>1. Quem vende</h2>
-      <p>O Ateliê da Escola é operado por:</p>
+      <p>A loja Profª Marcia Cardoso é operada por:</p>
       <SellerBlock />
       <p>
         Ao usar o site ou comprar, você concorda com estes Termos e com a{' '}
@@ -529,8 +529,9 @@ export function TermsPage() {
 
       <h2>10. Propriedade do site</h2>
       <p>
-        A marca, os textos, as imagens, o layout e os materiais do Ateliê da Escola pertencem ao
-        responsável pela loja ou a seus autores, e não podem ser copiados sem autorização.
+        A marca, os textos, as imagens, o layout e os materiais da loja Profª Marcia Cardoso
+        pertencem ao responsável pela loja ou a seus autores, e não podem ser copiados sem
+        autorização.
       </p>
 
       <h2>11. Atendimento</h2>
