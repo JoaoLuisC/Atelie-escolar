@@ -1,7 +1,7 @@
 import PropTypes from 'prop-types';
 import { Helmet } from 'react-helmet-async';
 
-const DEFAULT_SITE_NAME = 'Ateliê da Escola';
+const DEFAULT_SITE_NAME = 'Profª Marcia Cardoso';
 const DEFAULT_DESCRIPTION =
   'Materiais educativos digitais para professores: banners, painéis e atividades pedagógicas em PDF, com download imediato após pagamento aprovado.';
 // LOJA-24: o padrão era `/favicon.svg`, e as redes sociais não aceitam SVG em

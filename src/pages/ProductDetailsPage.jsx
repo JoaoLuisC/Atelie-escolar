@@ -25,7 +25,7 @@ function buildProductJsonLd(product) {
     image: (product.images || []).filter(Boolean).slice(0, 5),
     sku: String(product.id),
     category: product.category || undefined,
-    brand: { '@type': 'Brand', name: 'Profa. Marciar Cardoso' },
+    brand: { '@type': 'Brand', name: 'Profª Marcia Cardoso' },
     offers: {
       '@type': 'Offer',
       url:

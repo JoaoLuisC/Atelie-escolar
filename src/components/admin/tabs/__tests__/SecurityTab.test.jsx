@@ -160,7 +160,7 @@ describe('código por e-mail e QR code', () => {
     expect(uri.startsWith('otpauth://totp/')).toBe(true);
     const params = new URL(uri).searchParams;
     expect(params.get('secret')).toBe('JBSWY3DPEHPK3PXP');
-    expect(params.get('issuer')).toBe('Ateliê da Escola');
+    expect(params.get('issuer')).toBe('Profª Marcia Cardoso');
     expect(params.get('digits')).toBe('6');
     expect(params.get('period')).toBe('30');
   });

@@ -40,7 +40,7 @@ describe('SEO', () => {
   it('sem imagem própria, usa o og-default.png (nunca SVG)', async () => {
     renderSeo({});
     // O Helmet aplica as tags no <head> de forma assíncrona.
-    await waitFor(() => expect(document.title).toBe('Teste · Ateliê da Escola'));
+    await waitFor(() => expect(document.title).toBe('Teste · Profª Marcia Cardoso'));
     const ogImage = document.head.querySelector('meta[property="og:image"]');
     expect(ogImage.getAttribute('content')).toMatch(/\/og-default\.png$/);
     expect(ogImage.getAttribute('content')).not.toMatch(/\.svg$/);

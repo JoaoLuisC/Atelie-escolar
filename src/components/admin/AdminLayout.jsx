@@ -241,7 +241,7 @@ export function AdminLayout({
         <div className="flex items-center gap-3 border-b border-slate-200 px-5 py-5">
           <StoreLogo size={40} />
           <div className="min-w-0">
-            <div className="truncate text-sm font-bold text-slate-900">Ateliê da Escola</div>
+            <div className="truncate text-sm font-bold text-slate-900">Profª Marcia Cardoso</div>
             <div className="truncate text-xs text-slate-500">{names.title}</div>
           </div>
         </div>

@@ -100,7 +100,7 @@ export function normalizeTotpSecret(secret) {
  * Endereço `otpauth://` que o app autenticador lê pelo QR code (formato do
  * Google Authenticator: emissor no rótulo e no parâmetro `issuer`).
  */
-export function buildOtpAuthUri({ secret, account = 'admin', issuer = 'Ateliê da Escola' }) {
+export function buildOtpAuthUri({ secret, account = 'admin', issuer = 'Profª Marcia Cardoso' }) {
   const label = encodeURIComponent(`${issuer}:${account}`);
   const params = new URLSearchParams({
     secret: normalizeTotpSecret(secret),
