@@ -57,4 +57,4 @@ git show <commit>^:docs/reviews/OTIMIZACAO-CODIGO-2026-08-18.md
 ## Contato
 
 - Técnico: `desenvolvimento@oqtem.com`
-- Loja: `jlcardoso.dev@gmail.com` (o mesmo canal dos Termos e da Política de Privacidade)
+- Loja: `marcia.recursospedagogicos@gmail.com` (o mesmo canal dos Termos e da Política de Privacidade)
