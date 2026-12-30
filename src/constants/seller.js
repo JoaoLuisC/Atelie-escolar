@@ -9,5 +9,5 @@ export const SELLER = Object.freeze({
   cnpj: '66.854.570/0001-57',
   city: 'Carmo do Rio Claro/MG',
   cep: '37150-000',
-  email: 'jlcardoso.dev@gmail.com',
+  email: 'marcia.recursospedagogicos@gmail.com',
 });

@@ -385,6 +385,20 @@ export function Shell({ children, storeContent: previewContent = null }) {
               {/* CROSS-15: o carrinho ficava escondido para o perfil admin, mas o
                 "Adicionar" dos cards continuava gravando itens — sem caminho
                 para vê-los ou removê-los. O botão agora existe para todos. */}
+              {/* Segunda chamada, para quem já comprou e ainda não entrou: leva
+                  direto aos arquivos. Logada, a cliente já tem "Meus produtos"
+                  entre os links do meio. */}
+              {customerSession?.email ? null : (
+                <Link
+                  to={ROUTES.downloads}
+                  aria-label="Já comprei: baixar meus produtos"
+                  className={`hidden items-center gap-1.5 whitespace-nowrap rounded-2xl border-2 border-brand-600 bg-white font-rounded font-extrabold text-brand-800 transition hover:bg-brand-50 lg:inline-flex ${navSize.link}`}
+                >
+                  <i className="bi bi-download" aria-hidden="true" />
+                  <span className="hidden xl:inline">Meus produtos</span>
+                </Link>
+              )}
+
               <button
                 type="button"
                 onClick={openCart}
@@ -478,6 +492,18 @@ export function Shell({ children, storeContent: previewContent = null }) {
                     </NavLink>
                   </li>
                 ) : null}
+                {customerSession?.email ? null : (
+                  <li>
+                    <NavLink
+                      to={ROUTES.downloads}
+                      onClick={() => setMobileMenuOpen(false)}
+                      className={mobileNavLinkClass}
+                    >
+                      <i className="bi bi-download" aria-hidden="true" /> Já comprei: baixar meus
+                      produtos
+                    </NavLink>
+                  </li>
+                )}
                 {isAdminRole ? (
                   <li>
                     <NavLink
